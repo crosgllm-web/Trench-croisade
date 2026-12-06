@@ -182,7 +182,7 @@ function db(): Promise<IDBDatabase> {
     r.onerror = () => rej(r.error);
   });
 }
-export interface StoredModel { name: string; ext: string; data: ArrayBuffer; /** Rotation autour de la verticale (radians), si le fichier regarde dans le mauvais sens. */ rotY?: number }
+export interface StoredModel { name: string; ext: string; data: ArrayBuffer; /** Rotation autour de la verticale (radians), si le fichier regarde dans le mauvais sens. */ rotY?: number; /** Teinte de « peinture » d'un STL (sans couleurs). */ tint?: string }
 export async function putModel(key: string, m: StoredModel) {
   const d = await db();
   await new Promise<void>((res, rej) => { const t = d.transaction('models', 'readwrite'); t.objectStore('models').put(m, key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
@@ -212,7 +212,7 @@ export async function loadCustomModel(key: string, p: UnitProfile, color: string
     if (m.ext === 'stl') {
       const geo = new STLLoader().parse(m.data);
       geo.computeVertexNormals();
-      obj = new THREE.Mesh(geo, mat(color, 0.7));
+      obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: m.tint ?? '#8a857c', roughness: 0.55, metalness: 0.15 }));
       // Les STL d'impression sont en Z vers le haut : on les redresse.
       obj.rotation.x = -Math.PI / 2;
     } else if (m.ext === 'obj') {
@@ -244,4 +244,33 @@ export async function loadCustomModel(key: string, p: UnitProfile, color: string
   })().catch(e => { console.error(e); return null; }));
   const base = await cache.get(key)!;
   return base ? base.clone(true) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Bibliothèque locale : public/modeles/index.json → { "faction/unité": { file, rotY } }.
+// Chaque modèle listé est copié dans IndexedDB sous « unit:faction/unité » ;
+// il remplace alors la figurine générée partout (jeu et galerie).
+// ---------------------------------------------------------------------------
+export async function syncLibrary(): Promise<string[]> {
+  let idx: Record<string, { file: string; rotY?: number; tint?: string }>;
+  try {
+    const r = await fetch('./modeles/index.json', { cache: 'no-cache' });
+    if (!r.ok) return [];
+    idx = await r.json();
+  } catch { return []; }
+  const done: string[] = [];
+  for (const [unit, e] of Object.entries(idx)) {
+    const key = 'unit:' + unit;
+    const tag = `lib:${e.file}`;
+    const cur = await getModel(key).catch(() => undefined);
+    if (cur && cur.name === tag && (cur.rotY ?? 0) === (e.rotY ?? 0) && cur.tint === e.tint) { done.push(key); continue; }
+    if (cur && !cur.name.startsWith('lib:')) continue;            // import manuel : prioritaire
+    try {
+      const r = await fetch('./modeles/' + encodeURI(e.file));
+      if (!r.ok) continue;
+      await putModel(key, { name: tag, ext: e.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint });
+      invalidateModel(key); done.push(key);
+    } catch { /* fichier absent : on garde la figurine générée */ }
+  }
+  return done;
 }

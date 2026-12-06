@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { FACTIONS, MERCS } from './data/catalogue';
 import { fromRegistre, type Registre } from './data/registre';
 import type { UnitProfile } from './data/types';
-import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel } from './three/figures';
+import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel, syncLibrary } from './three/figures';
 import { designKey } from './three/minis/designs';
 
 const WIKI = 'https://static.wikia.nocookie.net/trench-crusade/images/';
@@ -175,7 +175,7 @@ document.getElementById('export')!.onclick = async () => {
   (document.getElementById('export') as HTMLButtonElement).textContent = 'Copié !';
 };
 stats();
-listModelKeys().then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); }).catch(() => {});
+syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); }).catch(() => {});
 
 // ------------------------------------------------------------- boucle
 const q = new URLSearchParams(location.search);

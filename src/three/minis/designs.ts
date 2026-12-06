@@ -8,6 +8,7 @@ import type { UnitProfile } from '../../data/types';
 import { FACTIONS, MERCS } from '../../data/catalogue';
 import { weaponKind, finish, type WeaponKind } from './kit';
 import { buildArtilleryWitch } from './heroes';
+import { buildHereticTrooper, buildDeathCommando, buildAnointed, buildHereticPriest, buildChorister, buildWretch, buildWarWolf } from './heretics';
 import { buildHuman, type HumanSpec, type Palette } from './humanoid';
 import { buildBeast, buildLocust, buildShrine, buildAmalgam, buildDesecratedSaint, buildTumourLord, type BeastSpec } from './beasts';
 
@@ -96,14 +97,14 @@ export const DESIGNS: Record<string, Design> = {
   'sultanat/taureau_airain': { kind: 'beast', spec: { kind: 'bull', length: 1.8, palette: { hide: '#9a6a35', hide2: '#4f8c74', metal: '#9a6a35', accent: '#b89140' }, mech: true, armored: true } },
 
   // ---- Légion hérétique
-  'heretiques/pretre': H({ palette: PAL.hereticPriest, torso: 'robe', coat: 0.46, head: 'heretic-priest', legs: 'boots', extras: ['book', 'chains', 'skulls', 'candles'], pose: 'cast' }),
-  'heretiques/commando': H({ palette: PAL.heretic, torso: 'tunic', coat: 0.26, head: 'commando', legs: 'wraps', extras: ['grenades', 'pouches', 'barbed'], pose: 'lunge' }),
-  'heretiques/choriste': H({ palette: PAL.hereticPriest, torso: 'robe', coat: 0.42, head: 'heretic-skull', legs: 'boots', extras: ['book', 'bell', 'chains'], pose: 'raise' }),
-  'heretiques/soldat': H({ palette: PAL.heretic, torso: 'coat', coat: 0.26, head: 'heretic-helm', legs: 'puttees', extras: ['pouches', 'barbed', 'gorget'] }),
-  'heretiques/miserable': H({ palette: { ...PAL.heretic, cloth: '#5a4a3e' }, torso: 'rags', coat: 0.18, head: 'wretch', legs: 'bare', flesh: 'pale', extras: ['shackles', 'barbed'], hunch: 0.3 }),
-  'heretiques/oint': H({ size: 1.15, bulk: 1.35, palette: { ...PAL.heretic, metal: '#6e4a30', cloth2: '#1c1a18' }, torso: 'plate', head: 'heretic-helm', legs: 'armored', extras: ['pauldrons', 'spikes', 'long-cape', 'chains'], pose: 'hip' }),
+  'heretiques/pretre': { kind: 'hero', build: buildHereticPriest },
+  'heretiques/commando': { kind: 'hero', build: buildDeathCommando },
+  'heretiques/choriste': { kind: 'hero', build: buildChorister },
+  'heretiques/soldat': { kind: 'hero', build: buildHereticTrooper },
+  'heretiques/miserable': { kind: 'hero', build: () => buildWretch() },
+  'heretiques/oint': { kind: 'hero', build: () => buildAnointed() },
   'heretiques/sorciere': { kind: 'hero', build: buildArtilleryWitch },
-  'heretiques/loup': { kind: 'beast', spec: { kind: 'wolf', length: 1.3, palette: { hide: '#3a3230', hide2: '#5a2a24', metal: '#7a3f22', accent: '#a0201a' }, armored: true } },
+  'heretiques/loup': { kind: 'hero', build: buildWarWolf },
 
   // ---- Pilleurs hérétiques
   'pilleurs/capitaine': H({ palette: { ...PAL.raider, cloth: '#2a2a30' }, torso: 'coat', coat: 0.38, head: 'captain', legs: 'boots', extras: ['sash', 'long-cape', 'coins', 'skulls'], pose: 'raise' }),

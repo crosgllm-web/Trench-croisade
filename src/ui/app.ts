@@ -9,7 +9,7 @@ import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, placementEr
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
 import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
-import { putModel, deleteModel, listModelKeys, invalidateModel } from '../three/figures';
+import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import type { Warband } from '../data/types';
@@ -48,7 +48,7 @@ export class App {
     this.ai = new AI(this);
     store.subscribe(g => this.render(g));
     this.bind();
-    listModelKeys().then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); }).catch(() => {});
+    syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); }).catch(() => {});
     setInterval(() => { if (store.g) store.commit(g => { g.camera = this.board.cameraState(); }, undefined, false); }, 5000);
     document.addEventListener('tc-saved', () => {
       const el = $('#saved'); el.textContent = 'Sauvegardé ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });

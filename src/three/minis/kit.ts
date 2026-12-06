@@ -293,3 +293,8 @@ export function finish(g: THREE.Object3D) {
   g.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
 }
+
+/** Échelle non uniforme, renvoie l'objet (chaînable dans g.add). */
+export function sc<T extends THREE.Object3D>(o: T, x: number, y: number, z: number): T { o.scale.set(x, y, z); return o; }
+/** Oriente l'objet vers un point, renvoie l'objet. */
+export function look<T extends THREE.Object3D>(o: T, p: THREE.Vector3): T { o.lookAt(p); return o; }
