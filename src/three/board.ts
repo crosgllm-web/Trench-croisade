@@ -9,7 +9,7 @@ import { designKey } from './minis/designs';
 import { buildTerrain, outline } from './terrain3d';
 import { activationToken, TOKEN_RADIUS } from './tokens';
 import { diceThemeFor } from './dice3d';
-import { sight, pathInfo, placementError, crossesEnemy, TERRAIN } from '../game/terrain';
+import { sight, pathInfo, placementError, crossesEnemy, terrainLabel } from '../game/terrain';
 import { controller, objPos, CONTROL_RANGE } from '../game/objectives';
 import { groundGeometry, groundHeight, groundSig } from './ground';
 import { viewPrefs, onViewPrefs, type ViewPrefs } from './viewprefs';
@@ -797,7 +797,7 @@ export class Board {
     if (a.side !== b.side) {
       const s = sight(this.g, a, b);
       if (!s.visible) { col = '#e05a4a'; txt += ' · hors de vue'; }
-      else if (s.cover) { col = '#e0b44a'; txt += ` · COUVERT (${TERRAIN[s.coverBy!.kind].label.toLowerCase()})`; }
+      else if (s.cover) { col = '#e0b44a'; txt += ` · COUVERT (${terrainLabel(s.coverBy!).toLowerCase()})`; }
       else txt += ' · à découvert';
     }
     this.hoverLine.add(line(pa, pb, col));

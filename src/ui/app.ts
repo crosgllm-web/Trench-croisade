@@ -5,7 +5,7 @@ import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
 import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
 import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, plainInjury, type AttackOptions, type AttackResult, type Roll } from '../game/dice';
-import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
+import { TERRAIN, terrainLabel, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
 import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
@@ -15,6 +15,7 @@ import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import { Builder, draftOf, deleteDraft, starterWarbands } from './builder';
 import { attackSound, sfxPrefs, setSfxPrefs } from './sfx';
 import { viewPrefs, setViewPrefs } from '../three/viewprefs';
+import { listDecors, loadDecor, decorShape, type DecorInfo } from '../three/decorModels';
 import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary, scenarioGoal } from '../game/objectives';
 import type { Warband } from '../data/types';
 
@@ -53,7 +54,7 @@ export class App {
     this.ai = new AI(this);
     store.subscribe(g => this.render(g));
     this.bind();
-    syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); }).catch(() => {});
+    syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); this.refreshDecors(); }).catch(() => {});
     setInterval(() => { if (store.g) store.commit(g => { g.camera = this.board.cameraState(); }, undefined, false); }, 5000);
     document.addEventListener('tc-saved', () => {
       const el = $('#saved'); el.textContent = 'Sauvegardé ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -152,7 +153,7 @@ export class App {
 
   terrainPanel(g: GameState): string {
     const t = g.terrain?.find(x => x.id === this.board.selTerrain);
-    const kinds = Object.keys(TERRAIN) as TerrainKind[];
+    const kinds = (Object.keys(TERRAIN) as TerrainKind[]).filter(k => k !== 'modele');
     return `<div class="decors">
       <section><h4>Champ de bataille</h4>
         <div class="row"><button class="sm" data-gen="nomansland">No Man’s Land</button><button class="sm" data-gen="tranchees">Lignes de tranchées</button>
@@ -160,11 +161,15 @@ export class App {
         <p class="small">Génère des décors au hasard (remplace ceux posés). ${g.terrain?.length ?? 0} décor(s) sur la table.</p></section>
       <section><h4>Ajouter</h4><div class="palette">${kinds.map(k => `<button class="sm" data-tadd="${k}" title="${esc(TERRAIN[k].help)}">${esc(TERRAIN[k].label)}</button>`).join('')}</div>
         <p class="small">Le décor apparaît au centre. Glisse-le pour le placer ; <b>R</b> / Maj+R le tourne ; <b>Suppr</b> l’enlève.</p></section>
-      ${t ? `<section class="tsel"><h4>${esc(TERRAIN[t.kind].label)}</h4><p class="small">${esc(TERRAIN[t.kind].help)}</p>
+      <section><h4>Décors importés</h4>${this.decors.length
+        ? `<div class="palette">${this.decors.map(d => `<button class="sm" data-dadd="${esc(d.key)}">${esc(d.label)}</button>`).join('')}</div>
+          <p class="small">Modèles 3D de ta bibliothèque. Leur forme réelle sert pour la ligne de vue et l’escalade.</p>`
+        : '<p class="small">Aucun. Ajoute des modèles « decor:… » à ta bibliothèque (menu ☰ → Figurines 3D → Importer un dossier).</p>'}</section>
+      ${t ? `<section class="tsel"><h4>${esc(terrainLabel(t))}</h4><p class="small">${esc(TERRAIN[t.kind].help)}</p>
         <div class="row"><button class="sm" data-trot="-15">↺ 15°</button><button class="sm" data-trot="15">↻ 15°</button><button class="sm" data-trot="90">90°</button>
         <button class="sm ghost" data-tdel>Supprimer</button></div>
-        <label>Largeur <input type="range" data-tsize="w" min="1" max="14" step="0.5" value="${t.w}"> ${fmtIn(t.w)}</label>
-        <label>Profondeur <input type="range" data-tsize="d" min="0.5" max="12" step="0.5" value="${t.d}"> ${fmtIn(t.d)}</label></section>`
+        ${t.kind === 'modele' ? `<p class="small">${fmtIn(t.w)} × ${fmtIn(t.d)}, ${fmtIn(t.h ?? 0)} de haut.</p></section>` : `<label>Largeur <input type="range" data-tsize="w" min="1" max="14" step="0.5" value="${t.w}"> ${fmtIn(t.w)}</label>
+        <label>Profondeur <input type="range" data-tsize="d" min="0.5" max="12" step="0.5" value="${t.d}"> ${fmtIn(t.d)}</label></section>`}`
         : '<p class="small">Clique un décor sur la table pour le modifier.</p>'}
       <section><h4>Règles appliquées</h4><ul class="small">
         <li><b>Ligne de vue</b> : vérifiée à chaque tir et charge (au moins une partie de la cible visible).</li>
@@ -173,6 +178,21 @@ export class App {
         <li><b>Murs de plus de 1”</b> : escalade, jet risqué, la hauteur compte deux fois.</li>
         <li>Sélectionne une figurine puis survole un ennemi : ligne de vue et couvert affichés.</li></ul></section>
     </div>`;
+  }
+
+  decors: DecorInfo[] = [];
+  refreshDecors() { void listDecors().then(d => { this.decors = d; if (store.g && this.rightTab === 'decors') this.renderRight(store.g); }); }
+
+  /** Pose un décor importé : sa forme (volumes) est calculée depuis le modèle 3D. */
+  async addDecor(key: string) {
+    const info = this.decors.find(d => d.key === key);
+    const o = await loadDecor(key);
+    if (!o) { this.toast('Modèle introuvable sur cet appareil.'); return; }
+    const sh = decorShape(o);
+    const t: TerrainPiece = { id: 't' + uid(), kind: 'modele', model: key, label: info?.label ?? key.slice(6), x: TABLE_SIZE / 2, z: TABLE_SIZE / 2, rot: 0, ...sh };
+    store.commit(g => { (g.terrain ??= []).push(t); }, `Décor ajouté : ${t.label}.`);
+    this.board.selectTerrain(t.id);
+    this.renderRight(store.g!);
   }
 
   addTerrain(kind: TerrainKind) {
@@ -264,7 +284,7 @@ export class App {
     }
     const fly = (p.keywords ?? []).some(k => /^VOL\b/.test(k));
     const info: PathInfo = fly ? { cost: dist } : pathInfo(g, m.x, m.z, x, z, baseRadius(p));
-    if (info.impassable) return refuse(`${TERRAIN[info.impassable.kind].label} : TERRAIN INFRANCHISSABLE, contourne-le en plusieurs segments.`);
+    if (info.impassable) return refuse(`${terrainLabel(info.impassable)} : TERRAIN INFRANCHISSABLE, contourne-le en plusieurs segments.`);
     const { kind, target, max } = a.pending;
     const used = a.pending.used ?? 0, left = max - used;
     if (info.cost > left + 0.05) return refuse(`Ce segment compte ${fmtIn(info.cost)}${info.cost > dist + 0.05 ? ' (terrain difficile ou escalade)' : ''} : il reste ${fmtIn(left)}.`);
@@ -277,7 +297,7 @@ export class App {
       await this.dice.roll([diceGroup(r, `${name} escalade : jet risqué`, th)]);
       if (!ok) {
         store.commit(gg => { const aa = gg.activation!; if (!aa.done.includes(kind)) aa.done.push(kind); aa.pending = undefined; },
-          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} tente d’escalader (${TERRAIN[info.climb.kind].label.toLowerCase()}) : ${diceText(r)} → échec, elle reste au pied.` });
+          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} tente d’escalader (${terrainLabel(info.climb).toLowerCase()}) : ${diceText(r)} → échec, elle reste au pied.` });
         this.endActivation('escalade ratée');
         this.toast(`Escalade ratée (${r.total}) : fin d’activation.`);
         return false;
@@ -287,11 +307,11 @@ export class App {
     let hurt: AttackResult | null = null;
     if (info.dangerous) {
       const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
-      await this.dice.roll([diceGroup(r, `${name} traverse ${TERRAIN[info.dangerous.kind].label.toLowerCase()} : jet risqué`, th)]);
+      await this.dice.roll([diceGroup(r, `${name} traverse ${terrainLabel(info.dangerous).toLowerCase()} : jet risqué`, th)]);
       if (ok) notes.push(`terrain dangereux franchi (${r.total})`);
       else {
         hurt = plainInjury(g, m, 'terrain dangereux');
-        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${TERRAIN[info.dangerous.kind].label}`, th)]);
+        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${terrainLabel(info.dangerous)}`, th)]);
         notes.push(`terrain dangereux : échec (${r.total}). ${hurt.lines[0]}`);
       }
     }
@@ -426,10 +446,10 @@ export class App {
     if (dz && !(profileOf(g, m).keywords ?? []).some(k => /^VOL\b/.test(k))) {
       const name = profileOf(g, m).name, th = this.theme(m.side);
       const r = rollDice(2, 0);
-      await this.dice.roll([diceGroup(r, `${name} est dans ${TERRAIN[dz.kind].label.toLowerCase()} : jet risqué`, th)]);
+      await this.dice.roll([diceGroup(r, `${name} est dans ${terrainLabel(dz).toLowerCase()} : jet risqué`, th)]);
       if (outcomeOf(r.total) === 'echec') {
         const hurt = plainInjury(store.g!, m, 'terrain dangereux');
-        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${TERRAIN[dz.kind].label}`, th)]);
+        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${terrainLabel(dz)}`, th)]);
         store.commit(gg => { const q = gg.minis.find(x => x.uid === uid)!; applyInjury(gg, q, hurt, 0, 0); q.activated = true; gg.activation = null; },
           { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} commence son activation dans un TERRAIN DANGEREUX : ${diceText(r)} → échec. ${hurt.lines[0]}. Fin d’activation.` });
         this.toast('Terrain dangereux : échec, fin d’activation.');
@@ -587,7 +607,7 @@ export class App {
       ${ai ? '<p class="ai-note">Vérifie les modificateurs proposés par l’IA, corrige-les si besoin, puis lance. Si l’attaque n’est pas possible (pas de ligne de vue…), refuse-la : l’IA fera autre chose.</p>' : ''}
       ${warn.map(x => `<p class="warn">${esc(x)}</p>`).join('')}
       <form id="atk" class="atk">
-        <label><input type="checkbox" name="cover" ${chk(cover)}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(TERRAIN[s.coverBy!.kind].label.toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
+        <label><input type="checkbox" name="cover" ${chk(cover)}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(terrainLabel(s.coverBy!).toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
         ${w.kind !== 'cac' ? `<label><input type="checkbox" name="longRange" ${chk(long)}> Portée longue (−1 DÉ)</label>
         <label><input type="checkbox" name="height" ${chk(height)}> Tireur 3” ou plus au-dessus (+1 DÉ)</label>` :
         `<label><input type="checkbox" name="height" ${chk(height)}> Charge plongeante réussie (+1 DÉ)</label>
@@ -824,7 +844,7 @@ export class App {
     });
     $('#importLib').addEventListener('change', async e => {
       const inp = e.target as HTMLInputElement; if (!inp.files?.length) return;
-      try { const keys = await importLibraryFiles(inp.files); keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); this.toast(`${keys.length} modèle(s) 3D importé(s) dans ce navigateur.`); }
+      try { const keys = await importLibraryFiles(inp.files); keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); this.refreshDecors(); this.toast(`${keys.length} modèle(s) 3D importé(s) dans ce navigateur.`); }
       catch (err) { alert('Import impossible : ' + (err as Error).message); }
       inp.value = '';
     });
@@ -1015,6 +1035,7 @@ export class App {
       this.board.selectTerrain(null); this.renderRight(store.g!);
       return;
     }
+    if ((el = d('[data-dadd]'))) { void this.addDecor(el.dataset.dadd!); return; }
     if ((el = d('[data-tadd]'))) { this.addTerrain(el.dataset.tadd as TerrainKind); return; }
     if ((el = d('[data-trot]'))) { this.rotateTerrain(+el.dataset.trot!); return; }
     if (d('[data-tdel]')) { this.deleteTerrain(); return; }

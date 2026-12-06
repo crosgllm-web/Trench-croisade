@@ -182,7 +182,7 @@ function db(): Promise<IDBDatabase> {
     r.onerror = () => rej(r.error);
   });
 }
-export interface StoredModel { name: string; ext: string; data: ArrayBuffer; /** Rotation autour de la verticale (radians), si le fichier regarde dans le mauvais sens. */ rotY?: number; /** Teinte de « peinture » d'un STL (sans couleurs). */ tint?: string }
+export interface StoredModel { name: string; ext: string; data: ArrayBuffer; /** Rotation autour de la verticale (radians), si le fichier regarde dans le mauvais sens. */ rotY?: number; /** Teinte de « peinture » d'un STL (sans couleurs). */ tint?: string; /** Nom affiché (décors). */ label?: string }
 export async function putModel(key: string, m: StoredModel) {
   const d = await db();
   await new Promise<void>((res, rej) => { const t = d.transaction('models', 'readwrite'); t.objectStore('models').put(m, key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
@@ -251,8 +251,12 @@ export async function loadCustomModel(key: string, p: UnitProfile, color: string
 // Chaque modèle listé est copié dans IndexedDB sous « unit:faction/unité » ;
 // il remplace alors la figurine générée partout (jeu et galerie).
 // ---------------------------------------------------------------------------
+/** Clé de stockage : « decor:… » telle quelle (décors), sinon « unit:faction/unité ». */
+const libKey = (k: string) => k.startsWith('decor:') ? k : 'unit:' + k;
+type LibEntry = { file: string; rotY?: number; tint?: string; label?: string };
+
 export async function syncLibrary(): Promise<string[]> {
-  let idx: Record<string, { file: string; rotY?: number; tint?: string }>;
+  let idx: Record<string, LibEntry>;
   try {
     const r = await fetch('./modeles/index.json', { cache: 'no-cache' });
     if (!r.ok) return [];
@@ -260,15 +264,15 @@ export async function syncLibrary(): Promise<string[]> {
   } catch { return []; }
   const done: string[] = [];
   for (const [unit, e] of Object.entries(idx)) {
-    const key = 'unit:' + unit;
+    const key = libKey(unit);
     const tag = `lib:${e.file}`;
     const cur = await getModel(key).catch(() => undefined);
-    if (cur && cur.name === tag && (cur.rotY ?? 0) === (e.rotY ?? 0) && cur.tint === e.tint) { done.push(key); continue; }
+    if (cur && cur.name === tag && (cur.rotY ?? 0) === (e.rotY ?? 0) && cur.tint === e.tint && cur.label === e.label) { done.push(key); continue; }
     if (cur && !cur.name.startsWith('lib:')) continue;            // import manuel : prioritaire
     try {
       const r = await fetch('./modeles/' + encodeURI(e.file));
       if (!r.ok) continue;
-      await putModel(key, { name: tag, ext: e.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint });
+      await putModel(key, { name: tag, ext: e.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint, label: e.label });
       invalidateModel(key); done.push(key);
     } catch { /* fichier absent : on garde la figurine générée */ }
   }
@@ -282,13 +286,13 @@ export async function importLibraryFiles(files: FileList | File[]): Promise<stri
   const byName = new Map(list.map(f => [f.name.toLowerCase(), f]));
   const idxFile = byName.get('index.json');
   if (!idxFile) throw new Error('index.json introuvable dans le dossier choisi');
-  const idx = JSON.parse(await idxFile.text()) as Record<string, { file: string; rotY?: number; tint?: string }>;
+  const idx = JSON.parse(await idxFile.text()) as Record<string, LibEntry>;
   const done: string[] = [];
   for (const [unit, e] of Object.entries(idx)) {
     const f = byName.get(e.file.split('/').pop()!.toLowerCase());
     if (!f) continue;
-    const key = 'unit:' + unit;
-    await putModel(key, { name: `lib:${e.file}`, ext: e.file.split('.').pop()!.toLowerCase(), data: await f.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint });
+    const key = libKey(unit);
+    await putModel(key, { name: `lib:${e.file}`, ext: e.file.split('.').pop()!.toLowerCase(), data: await f.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint, label: e.label });
     invalidateModel(key); done.push(key);
   }
   return done;

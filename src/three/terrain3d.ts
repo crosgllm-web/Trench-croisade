@@ -7,6 +7,7 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import type { TerrainPiece, Vol } from '../game/terrain';
 import { TERRAIN, seeded, volumes } from '../game/terrain';
 import { TRENCH_DEPTH, trenchHalf, trenchLen, craterProfile } from './ground';
+import { loadDecor } from './decorModels';
 
 const mat = (color: string, roughness = 0.9, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
 const M = {
@@ -408,6 +409,19 @@ export function buildTerrain(t: TerrainPiece): THREE.Group {
         bones.push(placed(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 5), (rnd() - 0.5) * W * 0.6, 0.83, (rnd() - 0.5) * D * 0.6, Math.PI / 2, rnd() * 3, 0));
       }
       g.add(merged(bones, M.bone));
+      break;
+    }
+    case 'modele': {
+      // Modèle importé, chargé en arrière-plan ; en attendant (ou s'il manque sur cet appareil) : un bloc.
+      const ph = box(W, t.h ?? def.h, D, M.stoneDark);
+      (ph.material as THREE.MeshStandardMaterial) = new THREE.MeshStandardMaterial({ color: '#5a5249', transparent: true, opacity: 0.45 });
+      g.add(ph);
+      if (t.model) void loadDecor(t.model).then(o => {
+        if (!o) return;
+        g.remove(ph);
+        o.traverse(c => { c.userData.terrain = t.id; if ((c as THREE.Mesh).isMesh) c.layers.enable(2); });
+        g.add(o);
+      });
       break;
     }
     case 'tranchee': {

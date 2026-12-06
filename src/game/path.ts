@@ -11,7 +11,7 @@
 
 import type { GameState, MiniState } from './state';
 import { profileOf, baseRadius, baseGapSigned, TABLE_SIZE } from './state';
-import { TERRAIN, inFootprint, pathInfo, placementError, crossesEnemy, passesNearEnemy, volumes, distToVol, type PathInfo } from './terrain';
+import { TERRAIN, terrainHeight, inFootprint, pathInfo, placementError, crossesEnemy, passesNearEnemy, volumes, distToVol, type PathInfo } from './terrain';
 import { engagedWith } from './activation';
 
 const STEP = 0.5;
@@ -36,7 +36,7 @@ export function findRoute(g: GameState, m: MiniState, gx: number, gz: number, wi
       if (!inFootprint(t, x, z, r)) continue;
       if (def.difficult && inFootprint(t, x, z)) mu = 2;
       if (def.dangerous && inFootprint(t, x, z)) pe += 3;
-      if (def.climb && vols.some(v => v.y0 < 1 && v.y1 > 1 && distToVol(t, v, x, z) <= r * 0.5)) pe += 8 + 2 * def.h;
+      if (def.climb && vols.some(v => v.y0 < 1 && v.y1 > 1 && distToVol(t, v, x, z) <= r * 0.5)) pe += 8 + 2 * terrainHeight(t);
     }
     if (mu < Infinity) for (const { e, r: re } of enemies) {
       const gap = Math.hypot(e.x - x, e.z - z) - r - re;

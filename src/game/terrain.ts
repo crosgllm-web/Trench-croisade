@@ -11,7 +11,7 @@ import type { GameState, MiniState } from './state';
 import { profileOf, baseRadius, baseGapSigned, TABLE_SIZE } from './state';
 
 export type TerrainKind = 'mur' | 'muret' | 'sacs' | 'barbeles' | 'cratere' | 'decombres' | 'bois'
-  | 'ruine' | 'ruine-angle' | 'batiment' | 'monument' | 'tranchee';
+  | 'ruine' | 'ruine-angle' | 'batiment' | 'monument' | 'tranchee' | 'modele';
 
 export interface TerrainPiece {
   id: string;
@@ -23,7 +23,17 @@ export interface TerrainPiece {
   /** Largeur (le long de l'axe local x) et profondeur (axe local z), en pouces. */
   w: number;
   d: number;
+  /** Décor importé (« modele ») : clé du modèle 3D, nom, hauteur et volumes de ligne de vue. */
+  model?: string;
+  label?: string;
+  h?: number;
+  vols?: Vol[];
 }
+
+/** Nom affiché d'un décor. */
+export const terrainLabel = (t: TerrainPiece) => t.label ?? TERRAIN[t.kind].label;
+/** Hauteur d'un décor (escalade). */
+export const terrainHeight = (t: TerrainPiece) => t.h ?? TERRAIN[t.kind].h;
 
 export interface TerrainDef {
   label: string;
@@ -54,6 +64,7 @@ export const TERRAIN: Record<TerrainKind, TerrainDef> = {
   'ruine-angle': { label: 'Ruine d’angle', w: 5, d: 5, h: 3, climb: true, solid: true, help: 'Deux murs en L.' },
   batiment: { label: 'Bâtiment', w: 5, d: 4, h: 4.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE ; bloque la vue.' },
   monument: { label: 'Monument', w: 2, d: 2, h: 3.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE (statue, calvaire).' },
+  modele: { label: 'Décor importé', w: 4, d: 4, h: 3, climb: true, solid: true, help: 'Modèle 3D importé : sa forme bloque la vue ; escalade pour passer ce qui dépasse 1”.' },
   tranchee: { label: 'Tranchée', w: 8, d: 3, h: 0.35, solid: true, help: 'Creusée (0,7”) avec parapets de sacs de sable : une figurine dans la tranchée est à couvert ; les parapets se franchissent librement.' },
 };
 
@@ -119,6 +130,7 @@ export function volumes(t: TerrainPiece): Vol[] {
       wall(W - th, 0, false, t.d * 0.7);
       return out;
     }
+    case 'modele': return t.vols ?? [box(0, 0, W, D, terrainHeight(t))];
     case 'ruine-angle': {
       const th = 0.25;
       return [box(0, -D + th, W, th, TERRAIN['ruine-angle'].h), box(-W + th, D * 0.1, th, D * 0.9, TERRAIN['ruine-angle'].h * 0.75)];
@@ -312,7 +324,7 @@ export function pathInfo(g: GameState, x0: number, z0: number, x1: number, z1: n
     }
   }
   // Escalader : la figurine monte puis redescend, la hauteur compte deux fois.
-  if (info.climb) extra += 2 * TERRAIN[info.climb.kind].h;
+  if (info.climb) extra += 2 * terrainHeight(info.climb);
   info.cost = len + extra;
   return info;
 }
