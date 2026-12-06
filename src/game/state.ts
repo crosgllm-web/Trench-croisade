@@ -29,6 +29,9 @@ export interface SideState { warband: Warband; control: Control; shaken: boolean
 export interface Objective { id: string; x: number; z: number; label: string; /** Figurine qui le porte (reliquaire). */ carrier?: string; /** Retiré de la table. */ gone?: boolean }
 export interface LogEntry { t: number; turn: number; text: string; kind?: 'info' | 'jet' | 'capacite' | 'combat' | 'tour' }
 
+export type GroundType = 'boue' | 'plaine' | 'neige' | 'desert' | 'cendres';
+export const GROUND_LABEL: Record<GroundType, string> = { boue: 'Boue', plaine: 'Plaine herbeuse', neige: 'Neige', desert: 'Désert', cendres: 'Terre brûlée' };
+
 export interface GameState {
   version: 1;
   id: string;
@@ -50,6 +53,8 @@ export interface GameState {
   /** Camp de la dernière figurine activée (activations alternées). */
   lastSide?: 0 | 1 | null;
   camera?: { pos: [number, number, number]; target: [number, number, number] };
+  /** Type de sol de la table (boue par défaut). */
+  ground?: GroundType;
   /** Points de victoire de chaque camp. */
   vp?: [number, number];
   /** Objectif prioritaire secret de chaque camp (scénario XI). */

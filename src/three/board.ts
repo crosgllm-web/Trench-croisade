@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import type { GameState, MiniState } from '../game/state';
+import type { GameState, MiniState, GroundType } from '../game/state';
 import { TABLE_SIZE, profileOf, baseRadius, baseGap } from '../game/state';
 import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
@@ -146,7 +146,7 @@ export class Board {
     this.scene.add(sun, sun.target);
 
     // Plateau : boue texturée procédurale
-    const tex = new THREE.CanvasTexture(mudCanvas());
+    const tex = this.groundTexture('boue');
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(3, 3);
@@ -237,7 +237,23 @@ export class Board {
   /** Hauteur du sol (fond des tranchées, cratères). */
   groundAt(x: number, z: number) { return groundHeight(this.g?.terrain, x, z); }
 
+  private groundType: GroundType = 'boue';
+  private groundTexture(type: GroundType) {
+    const tex = new THREE.CanvasTexture(groundCanvas(type));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.anisotropy = 8;
+    return tex;
+  }
+
   private syncGround(g: GameState) {
+    const type = g.ground ?? 'boue';
+    if (type !== this.groundType) {
+      this.groundType = type;
+      const m = this.ground.material;
+      m.map?.dispose(); m.map = this.groundTexture(type); m.roughness = type === 'neige' ? 0.75 : 0.95; m.needsUpdate = true;
+    }
     const k = groundSig(g.terrain);
     if (k === this.groundKey) return;
     this.groundKey = k;
@@ -877,17 +893,52 @@ function tag(p: THREE.Vector3, text: string, color: string, small = false) {
   const o = new CSS2DObject(el); o.position.copy(p); return o;
 }
 
-function mudCanvas(): HTMLCanvasElement {
+/** Texture procédurale du sol (raccordable : les taches débordent sur les bords opposés). */
+function groundCanvas(type: GroundType = 'boue'): HTMLCanvasElement {
   const c = document.createElement('canvas'); c.width = c.height = 512;
   const x = c.getContext('2d')!;
-  x.fillStyle = '#5d4b35'; x.fillRect(0, 0, 512, 512);
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const P: Record<GroundType, { base: string; hue: [number, number]; sat: [number, number]; lum: [number, number]; dots: string }> = {
+    boue: { base: '#5d4b35', hue: [28, 42], sat: [18, 36], lum: [28, 50], dots: '20,14,8' },
+    plaine: { base: '#56603a', hue: [62, 95], sat: [22, 40], lum: [24, 42], dots: '24,30,12' },
+    neige: { base: '#d9dee2', hue: [200, 215], sat: [8, 22], lum: [78, 96], dots: '120,130,140' },
+    desert: { base: '#b39566', hue: [32, 44], sat: [32, 48], lum: [52, 70], dots: '90,66,36' },
+    cendres: { base: '#3b3734', hue: [20, 30], sat: [2, 10], lum: [18, 36], dots: '10,9,8' },
+  };
+  const p = P[type];
+  x.fillStyle = p.base; x.fillRect(0, 0, 512, 512);
+  const blob = (px: number, py: number, r: number) => { for (const [dx, dy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) { x.beginPath(); x.arc(px + dx, py + dy, r, 0, 7); x.fill(); } };
   for (let i = 0; i < 2600; i++) {
-    const r = 2 + rnd() * 26, px = rnd() * 512, py = rnd() * 512;
-    const l = 28 + rnd() * 22, a = 0.05 + rnd() * 0.12;
-    x.fillStyle = `hsla(${28 + rnd() * 14}, ${18 + rnd() * 18}%, ${l}%, ${a})`;
-    for (const [dx, dy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) { x.beginPath(); x.arc(px + dx, py + dy, r, 0, 7); x.fill(); }
+    const r = 2 + rnd() * 26, a = 0.05 + rnd() * 0.12;
+    x.fillStyle = `hsla(${p.hue[0] + rnd() * (p.hue[1] - p.hue[0])}, ${p.sat[0] + rnd() * (p.sat[1] - p.sat[0])}%, ${p.lum[0] + rnd() * (p.lum[1] - p.lum[0])}%, ${a})`;
+    blob(rnd() * 512, rnd() * 512, r);
   }
-  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(20,14,8,${rnd() * 0.25})`; x.fillRect(rnd() * 512, rnd() * 512, 1.5, 1.5); }
+  if (type === 'plaine') {
+    // Brins d'herbe et touffes jaunies
+    for (let i = 0; i < 7000; i++) {
+      const px = rnd() * 512, py = rnd() * 512, l = 4 + rnd() * 7, a = rnd() * Math.PI;
+      x.strokeStyle = `hsla(${60 + rnd() * 40}, ${30 + rnd() * 30}%, ${22 + rnd() * 28}%, ${0.25 + rnd() * 0.4})`;
+      x.lineWidth = 1; x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * l * 0.3, py - l); x.stroke();
+    }
+    for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(80,60,35,${0.15 + rnd() * 0.2})`; blob(rnd() * 512, rnd() * 512, 6 + rnd() * 18); }
+  } else if (type === 'neige') {
+    // Boue qui affleure, traces et reflets
+    for (let i = 0; i < 70; i++) { x.fillStyle = `rgba(70,58,44,${0.08 + rnd() * 0.18})`; blob(rnd() * 512, rnd() * 512, 3 + rnd() * 16); }
+    for (let i = 0; i < 4000; i++) { x.fillStyle = `rgba(255,255,255,${rnd() * 0.6})`; x.fillRect(rnd() * 512, rnd() * 512, 1, 1); }
+  } else if (type === 'desert') {
+    // Rides de sable
+    for (let i = 0; i < 90; i++) {
+      const y0 = rnd() * 512, ph = rnd() * 6;
+      x.strokeStyle = `rgba(${rnd() < 0.5 ? '120,92,55' : '220,196,150'},${0.12 + rnd() * 0.15})`; x.lineWidth = 1 + rnd() * 2;
+      x.beginPath();
+      for (let k = 0; k <= 512; k += 8) { const yy = y0 + Math.sin(k / 40 + ph) * 6; k ? x.lineTo(k, yy) : x.moveTo(k, yy); }
+      x.stroke();
+    }
+  } else if (type === 'cendres') {
+    // Braises et gravats noircis
+    for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${200 + rnd() * 55},${70 + rnd() * 60},20,${0.2 + rnd() * 0.5})`; x.fillRect(rnd() * 512, rnd() * 512, 1.5, 1.5); }
+    for (let i = 0; i < 60; i++) { x.fillStyle = `rgba(0,0,0,${0.15 + rnd() * 0.2})`; blob(rnd() * 512, rnd() * 512, 4 + rnd() * 20); }
+  }
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(${p.dots},${rnd() * 0.25})`; x.fillRect(rnd() * 512, rnd() * 512, 1.5, 1.5); }
   return c;
 }

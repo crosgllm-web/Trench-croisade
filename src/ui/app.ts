@@ -1,4 +1,5 @@
-import type { GameState, MiniState, Control, Phase } from '../game/state';
+import type { GameState, MiniState, Control, Phase, GroundType } from '../game/state';
+import { GROUND_LABEL } from '../game/state';
 import { store, newGame, profileOf, listSaves, readSave, deleteSave, currentSaveId, customWarbands, saveCustomWarband,
   deleteCustomWarband, validateWarband, uid, TABLE_SIZE, baseRadius } from '../game/state';
 import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
@@ -159,6 +160,7 @@ export class App {
         <div class="row"><button class="sm" data-gen="nomansland">No Man’s Land</button><button class="sm" data-gen="tranchees">Lignes de tranchées</button>
         <button class="sm ghost" data-gen="vide">Tout retirer</button></div>
         <p class="small">Génère des décors au hasard (remplace ceux posés). ${g.terrain?.length ?? 0} décor(s) sur la table.</p></section>
+      <section><h4>Sol</h4><div class="row">${(Object.keys(GROUND_LABEL) as GroundType[]).map(k => `<button class="sm ${(g.ground ?? 'boue') === k ? 'on' : ''}" data-sol="${k}">${GROUND_LABEL[k]}</button>`).join('')}</div></section>
       <section><h4>Ajouter</h4><div class="palette">${kinds.map(k => `<button class="sm" data-tadd="${k}" title="${esc(TERRAIN[k].help)}">${esc(TERRAIN[k].label)}</button>`).join('')}</div>
         <p class="small">Le décor apparaît au centre. Glisse-le pour le placer ; <b>R</b> / Maj+R le tourne ; <b>Suppr</b> l’enlève.</p></section>
       <section><h4>Décors importés</h4>${this.decors.length
@@ -801,6 +803,7 @@ export class App {
             <label>Bande adverse <select name="b">${bandSel(1)}</select></label>
             <label>Adversaire joué par <select name="control"><option value="adversaire">un autre joueur (même écran)</option><option value="automa">l’automa (Le Front sans joueur)</option></select></label>
             <label>Décors <select name="decors"><option value="nomansland">No Man’s Land (ruines, cratères, barbelés)</option><option value="tranchees">Lignes de tranchées</option><option value="vide">Table vide</option></select></label>
+            <label>Sol <select name="sol">${(Object.keys(GROUND_LABEL) as GroundType[]).map(k => `<option value="${k}">${GROUND_LABEL[k]}</option>`).join('')}</select></label>
             <label>Scénario <select name="scenario">${SCENARIOS.map(s => `<option value="${s.id}">${s.num !== '—' ? s.num + ' · ' : ''}${esc(s.name)}${s.page ? ` (p. ${s.page})` : ''}</option>`).join('')}</select></label>
             <div id="scGoal" class="goal">${scenarioGoal(SCENARIOS[0].id)}</div>
             <button class="primary" type="submit">Commencer</button>
@@ -827,6 +830,7 @@ export class App {
       const a = bands.find(w => w.id === f.get('a'))!, b = bands.find(w => w.id === f.get('b'))!;
       const g = newGame(a, b, String(f.get('scenario')), f.get('control') as Control);
       const dec = String(f.get('decors'));
+      g.ground = (f.get('sol') as GroundType) || 'boue';
       if (dec !== 'vide') g.terrain = generateBattlefield(dec as 'nomansland', SCENARIOS.find(x => x.id === g.scenarioId)?.deploy ?? 6, g.objectives);
       if (a.id === b.id) g.sides[1].warband = { ...g.sides[1].warband, id: g.sides[1].warband.id + '-2', color: '#4a5b78' };
       this.board.viewFrom(0);
@@ -1036,6 +1040,12 @@ export class App {
       store.commit(gg => { gg.terrain = kind === 'vide' ? [] : generateBattlefield(kind as 'nomansland', sc?.deploy ?? 6, gg.objectives); },
         kind === 'vide' ? 'Décors retirés.' : `Champ de bataille généré : ${kind === 'tranchees' ? 'lignes de tranchées' : 'No Man’s Land'}.`);
       this.board.selectTerrain(null); this.renderRight(store.g!);
+      return;
+    }
+    if ((el = d('[data-sol]'))) {
+      const k = el.dataset.sol as GroundType;
+      store.commit(gg => { gg.ground = k; }, `Sol de la table : ${GROUND_LABEL[k].toLowerCase()}.`);
+      this.renderRight(store.g!);
       return;
     }
     if ((el = d('[data-shots]'))) {
