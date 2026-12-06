@@ -304,9 +304,12 @@ export class AI {
     this.setStatus(`IA : ${profileOf(g, att).name} ${verb} ${profileOf(g, tgt).name}`);
     // Ligne entre l'attaquant et sa cible, le temps de l'attaque.
     this.app.board.showAttack(uid, tuid, `${profileOf(g, att).name} ${verb} ${profileOf(g, tgt).name} (${w.name})${opts.cover ? ' · COUVERT' : ''}${opts.longRange ? ' · portée longue' : ''}`, w.kind === 'cac');
-    await this.pause(1.2);
+    await this.pause(0.6);
     try {
-      const { r, title } = await this.app.executeAttack(uid, wi, tuid, opts, true);
+      // Le joueur valide (ou corrige) les modificateurs proposés par l'IA avant le jet.
+      const chosen = await this.app.attackForm(att, wi, tgt, store.g!.activation ?? null, opts);
+      if (!chosen) return;
+      const { r, title } = await this.app.executeAttack(uid, wi, tuid, chosen, true);
       // Fenêtre de résultat, à valider par le joueur.
       this.app.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
         <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>

@@ -152,6 +152,7 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--serif); }
 .dialog .title { font-size: 30px; color: var(--blood); }
 .dialog .roll { font-family: var(--cond); background: var(--panel2); padding: 6px 8px; border-radius: 5px; }
 .dialog .warn { color: var(--warn); font-weight: 700; }
+.dialog .ai-note { background: rgba(159,208,255,.1); border-left: 3px solid #9fd0ff; padding: 6px 10px; margin: 6px 0; }
 .atk { display: grid; gap: 7px; margin-top: 8px; }
 .atk label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .atk label:has(input[type=checkbox]) { justify-content: flex-start; }

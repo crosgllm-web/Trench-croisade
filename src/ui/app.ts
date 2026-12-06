@@ -537,58 +537,83 @@ export class App {
     this.setToolButtons();
   }
 
-  onTarget(tuid: string) {
+  async onTarget(tuid: string) {
     const g = store.g; if (!g || !this.pending) return;
     const att = g.minis.find(m => m.uid === this.pending!.attacker)!;
     const tgt = g.minis.find(m => m.uid === tuid)!;
     if (this.pending.charge) { this.cancelTarget(); if (tgt.uid !== att.uid) this.declareCharge(att, tgt); return; }
-    const w = profileOf(g, att).weapons[this.pending.weapon];
     const weaponIdx = this.pending.weapon;
     const inAct = !this.pending.free && g.phase === 'activation' && g.activation?.uid === att.uid;
     const act = inAct ? g.activation! : null;
     this.cancelTarget();
     if (tgt.uid === att.uid) return;
+    const o = await this.attackForm(att, weaponIdx, tgt, act);
+    if (!o) return;
+    {
+      const { r, title, reload } = await this.executeAttack(att.uid, weaponIdx, tgt.uid, o, inAct);
+      this.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
+        <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
+        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.${reload ? ' RECHARGEMENT : l’activation est terminée.' : ''}</p>
+        <div class="row"><button class="primary" data-close>OK</button>${inAct ? '' : `<button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button>`}</div>`);
+    }
+  }
+
+  /**
+   * Fenêtre des modificateurs d'attaque (couvert, portée longue, hauteur, SANG…).
+   * `ai` : attaque déclarée par l'IA, pré-remplie avec ses choix ; le joueur valide
+   * (ou corrige) avant le jet. Renvoie null si annulée.
+   */
+  attackForm(att: MiniState, weaponIdx: number, tgt: MiniState, act: Activation | null, ai?: Partial<AttackOptions>): Promise<AttackOptions | null> {
+    const g = store.g!;
+    const w = profileOf(g, att).weapons[weaponIdx];
     const d = edgeDist(g, att, tgt);
     const pt = profileOf(g, tgt);
     const warn: string[] = [];
     if (w.kind === 'cac' && d > 1) warn.push(`Cible à ${fmtIn(d)} : il faut être à 1” ou moins pour combattre.`);
     if (w.kind !== 'cac' && w.range && d > w.range) warn.push(`Hors de portée (${fmtIn(d)} pour ${w.range}”).`);
     if (w.kind !== 'cac' && g.minis.some(o => o.side !== att.side && !o.ooa && edgeDist(g, att, o) <= 1) && !(w.keywords ?? []).some(k => /PISTOLET/.test(k))) warn.push('Le tireur est à 1” d’un ennemi.');
-    const long = w.kind !== 'cac' && !!w.range && d > w.range / 2;
     const s = sight(g, att, tgt);
     if (w.kind !== 'cac' && !s.visible) warn.push('Pas de ligne de vue : la cible est entièrement cachée par le décor.');
+    const long = ai?.longRange ?? (w.kind !== 'cac' && !!w.range && d > w.range / 2);
+    const cover = ai?.cover ?? s.cover;
+    const height = ai?.height ?? false;
+    const secondary = ai?.secondary ?? !!act?.meleeWeapons?.length;
+    const justCharged = ai?.justCharged ?? !!act?.done.includes('charge');
+    const blood = Math.min(tgt.blood, ai?.spendBlood ?? 6), bless = Math.min(tgt.blessing, ai?.spendBlessing ?? (tgt.blessing ? 1 : 0));
+    const chk = (on: boolean) => on ? 'checked' : '';
     this.modal(`
-      <h2>${w.kind === 'cac' ? 'Corps à corps' : 'Tir'} : ${esc(profileOf(g, att).name)} → ${esc(pt.name)}</h2>
+      <h2>${ai ? 'L’IA ' + (w.kind === 'cac' ? 'attaque' : 'tire') + ' : ' : (w.kind === 'cac' ? 'Corps à corps : ' : 'Tir : ')}${esc(profileOf(g, att).name)} → ${esc(pt.name)}</h2>
       <p class="small">${esc(w.name)} · distance ${fmtIn(d)}${w.range ? ` · portée ${w.range}” (courte ≤ ${w.range / 2}”)` : ''} · armure de la cible −${pt.armour}</p>
+      ${ai ? '<p class="ai-note">Vérifie les modificateurs proposés par l’IA, corrige-les si besoin, puis lance.</p>' : ''}
       ${warn.map(x => `<p class="warn">${esc(x)}</p>`).join('')}
       <form id="atk" class="atk">
-        <label><input type="checkbox" name="cover" ${s.cover ? 'checked' : ''}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(TERRAIN[s.coverBy!.kind].label.toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
-        ${w.kind !== 'cac' ? `<label><input type="checkbox" name="longRange" ${long ? 'checked' : ''}> Portée longue (−1 DÉ)</label>
-        <label><input type="checkbox" name="height"> Tireur 3” ou plus au-dessus (+1 DÉ)</label>` :
-        `<label><input type="checkbox" name="height"> Charge plongeante réussie (+1 DÉ)</label>
-        <label><input type="checkbox" name="secondary" ${act?.meleeWeapons?.length ? 'checked' : ''}> Arme secondaire (−1 DÉ)</label>
-        <label><input type="checkbox" name="justCharged" ${act?.done.includes('charge') ? 'checked' : ''}> L’attaquant vient de charger (BLOCAGE)</label>`}
-        <label>Autres DÉS (capacités, etc.) <input type="number" name="extraDice" value="0" min="-5" max="5"></label>
-        <label>MARQUEURS SANG de la cible dépensés (+1 DÉ BLESSURE chacun, max ${tgt.blood}) <input type="number" name="spendBlood" value="${Math.min(tgt.blood, 6)}" min="0" max="${tgt.blood}"></label>
-        <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${tgt.blessing ? 1 : 0}" min="0" max="${tgt.blessing}"></label>
-        <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? '' : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
-        <div class="row"><button class="primary" type="submit">Lancer</button><button type="button" data-close>Annuler</button></div>
-      </form>`);
-    $('#atk').addEventListener('submit', async e => {
-      e.preventDefault();
-      const f = new FormData(e.target as HTMLFormElement);
-      const o: AttackOptions = {
-        cover: f.has('cover'), longRange: f.has('longRange'), height: f.has('height'), secondary: f.has('secondary'),
-        justCharged: f.has('justCharged'), extraDice: +(f.get('extraDice') ?? 0),
-        spendBlood: Math.min(tgt.blood, +(f.get('spendBlood') ?? 0)), spendBlessing: Math.min(tgt.blessing, +(f.get('spendBlessing') ?? 0)),
-        massacre: f.has('massacre'),
-      };
-      this.closeModal();
-      const { r, title, reload } = await this.executeAttack(att.uid, weaponIdx, tgt.uid, o, inAct);
-      this.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
-        <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
-        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.${reload ? ' RECHARGEMENT : l’activation est terminée.' : ''}</p>
-        <div class="row"><button class="primary" data-close>OK</button>${inAct ? '' : `<button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button>`}</div>`);
+        <label><input type="checkbox" name="cover" ${chk(cover)}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(TERRAIN[s.coverBy!.kind].label.toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
+        ${w.kind !== 'cac' ? `<label><input type="checkbox" name="longRange" ${chk(long)}> Portée longue (−1 DÉ)</label>
+        <label><input type="checkbox" name="height" ${chk(height)}> Tireur 3” ou plus au-dessus (+1 DÉ)</label>` :
+        `<label><input type="checkbox" name="height" ${chk(height)}> Charge plongeante réussie (+1 DÉ)</label>
+        <label><input type="checkbox" name="secondary" ${chk(secondary)}> Arme secondaire (−1 DÉ)</label>
+        <label><input type="checkbox" name="justCharged" ${chk(justCharged)}> L’attaquant vient de charger (BLOCAGE)</label>`}
+        <label>Autres DÉS (capacités, etc.) <input type="number" name="extraDice" value="${ai?.extraDice ?? 0}" min="-5" max="5"></label>
+        <label>MARQUEURS SANG de la cible dépensés (+1 DÉ BLESSURE chacun, max ${tgt.blood}) <input type="number" name="spendBlood" value="${blood}" min="0" max="${tgt.blood}"></label>
+        <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${bless}" min="0" max="${tgt.blessing}"></label>
+        <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? chk(!!ai?.massacre) : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
+        <div class="row"><button class="primary" type="submit">Lancer</button>${ai ? '' : '<button type="button" data-close>Annuler</button>'}</div>
+      </form>`, !!ai);
+    return new Promise(res => {
+      let done = false;
+      $('#atk').addEventListener('submit', e => {
+        e.preventDefault();
+        const f = new FormData(e.target as HTMLFormElement);
+        done = true;
+        res({
+          cover: f.has('cover'), longRange: f.has('longRange'), height: f.has('height'), secondary: f.has('secondary'),
+          justCharged: f.has('justCharged'), extraDice: +(f.get('extraDice') ?? 0),
+          spendBlood: Math.min(tgt.blood, +(f.get('spendBlood') ?? 0)), spendBlessing: Math.min(tgt.blessing, +(f.get('spendBlessing') ?? 0)),
+          massacre: f.has('massacre'),
+        });
+        this.closeModal();
+      });
+      void this.waitModal().then(() => { if (!done) res(null); });
     });
   }
 
