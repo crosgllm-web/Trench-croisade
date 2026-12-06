@@ -38,13 +38,15 @@ Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produ
 - **Tour de jeu** : phases, Initiative calculée (moins de figurines debout, sinon départage), fin de tour avec tests
   de Moral automatiques (CHEF, Graal noir, Secouée, fuite).
 - **Automa** « Le Front sans joueur » : arbres de décision intégrés quand l’adversaire est joué par l’automa.
-- **Scénarios** I à XII (noms, pages, objectif de l’automa) et objectifs déplaçables sur la table.
+- **Scénarios** I à XII vérifiés sur le livre : durée, zones de déploiement, objectifs et marqueurs placés comme sur
+  les plans (fosses, obus, reliquaires, ouvrages défensifs…), résumé des points de victoire, objectif de l’automa.
 - Annuler / rétablir (Ctrl+Z / Ctrl+Y), plusieurs parties sauvegardées, export / import de partie en `.json`,
   capture d’écran.
 
 ## Bandes
 
-Deux bandes d’exemple sont fournies (valeurs indicatives, à remplacer). Pour jouer avec les tiennes,
+Le catalogue complet du Registre des bandes est intégré (toutes les factions, variantes et mercenaires) :
+un export du Registre s’importe directement. Pour jouer avec d’autres bandes,
 importe-les depuis le menu : le format et un message prêt à coller dans ton projet Claude sont dans
 [docs/FORMAT-BANDES.md](docs/FORMAT-BANDES.md).
 

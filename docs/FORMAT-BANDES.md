@@ -96,8 +96,12 @@ Enregistre chaque réponse dans un fichier `.json` puis importe-le.
 
 Le menu « Importer une bande » accepte aussi le fichier exporté par l'outil **Registre des bandes**
 (`"format": "registre-trench-crusade"`). Les profils et l'équipement sont recalculés à partir du
-catalogue `src/data/catalogue.ts` (extrait de `DATA` du Registre) : options, ajustements (`adj`),
-armure incluse, coût total. Une faction, une unité ou un équipement absents du catalogue sont signalés
-à l'import ; il suffit d'y recopier l'entrée correspondante du Registre.
+catalogue `src/data/catalogue.json` (extrait de `DATA` du Registre) : options (et les mots-clés
+qu'elles donnent), ajustements (`adj`), armure incluse, mercenaires (`"merc": true`), coût total.
 
-Catalogue actuel : Pilleurs hérétiques et Nouvelle-Antioche (unités de base) et l'armurerie commune.
+Le catalogue contient tout le Registre : les 8 factions, leurs 17 variantes (173 profils),
+les 10 mercenaires et les 237 pièces d'équipement. Après une mise à jour du Registre, régénère-le :
+
+```bash
+python tools/extraire-catalogue.py "D:/Trench/Registre des bandes.html"
+```

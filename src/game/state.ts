@@ -70,7 +70,7 @@ export function newGame(a: Warband, b: Warband, scenarioId = 'libre', control: C
         activated: false, down: false, ooa: false, blood: 0, blessing: blessedCount(u), used: [] });
     });
   });
-  g.log.push({ t: Date.now(), turn: 1, kind: 'tour', text: `Nouvelle partie : ${sc.num !== '—' ? sc.num + ' · ' : ''}${sc.name}.` });
+  g.log.push({ t: Date.now(), turn: 1, kind: 'tour', text: `Nouvelle partie : ${sc.num !== '—' ? sc.num + ' · ' : ''}${sc.name}.${sc.summary ? ` ${sc.summary}` : ''}` });
   return g;
 }
 

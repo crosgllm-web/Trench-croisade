@@ -1,6 +1,6 @@
 import type { Scenario } from './types';
 
-// Repris de l'aide de jeu « Le Front sans joueur » (pages des Règles numériques VF).
+// Mots-clés repris de l'aide de jeu « Le Front sans joueur » (pages des Règles numériques VF).
 
 export const KEYWORDS: Record<string, string> = {
   'ASSAUT': 'Un tir avec cette arme n’empêche pas une Charge ou un Combat dans la même activation.',
@@ -43,23 +43,60 @@ export function keywordText(kw: string): string | undefined {
   return KEYWORDS[k];
 }
 
-const DEPLOY = 6;
+// Vérifiés sur les plans et le texte des Règles numériques VF v5 (p. 146 à 191).
+// Repère : x le long des bords de déploiement, z de l'un à l'autre (zones en z < deploy et z > 36 − deploy).
+// deploy = (36 − largeur du No Man's Land indiquée sur le plan) / 2.
+const C = 18;
 export const SCENARIOS: Scenario[] = [
-  { id: 'libre', num: '—', name: 'Partie libre', deploy: DEPLOY, summary: 'Table vide, place les objectifs toi-même.' },
-  { id: 's1', num: 'I', name: 'Revendiquer le No Man’s Land', page: 146, deploy: DEPLOY, automaTarget: 'L’objectif non contrôlé le plus proche.',
-    objectives: [{ x: 18, z: 18 }, { x: 9, z: 18 }, { x: 27, z: 18 }] },
-  { id: 's2', num: 'II', name: 'Chasse aux héros', page: 149, deploy: DEPLOY, automaTarget: 'Les objectifs ; cibles prioritaires : tes 3 ÉLITES les plus chers.' },
-  { id: 's3', num: 'III', name: 'En quête de reliques', page: 153, deploy: DEPLOY, automaTarget: 'Le reliquaire libre le plus proche ; le porteur reste à couvert.',
-    objectives: [{ x: 12, z: 18, label: 'Relique' }, { x: 24, z: 18, label: 'Relique' }] },
-  { id: 's4', num: 'IV', name: 'Guerre de tranchées', page: 156, deploy: DEPLOY, automaTarget: 'Attaquant : la tranchée la moins défendue. Défenseur : reste dans ses tranchées.' },
-  { id: 's5', num: 'V', name: 'Train blindé', page: 159, deploy: DEPLOY, automaTarget: 'La porte la plus proche, puis les caisses.' },
-  { id: 's6', num: 'VI', name: 'Chasse au dragon', page: 163, deploy: DEPLOY, automaTarget: 'Les paysans, puis le dragon.' },
-  { id: 's7', num: 'VII', name: 'Raid de réapprovisionnement', page: 170, deploy: DEPLOY, automaTarget: 'Attaquant : la cache la plus proche. Défenseur : reste à 3” de ses caches.' },
-  { id: 's8', num: 'VIII', name: 'D’en dessous', page: 173, deploy: DEPLOY, automaTarget: 'La fosse la plus proche ; avec 2 fioles, file vers son bord.' },
-  { id: 's9', num: 'IX', name: 'Champs de gloire', page: 180, deploy: DEPLOY, automaTarget: 'Pas d’objectif : tes ÉLITES.' },
-  { id: 's10', num: 'X', name: 'Retenez votre souffle', page: 182, deploy: DEPLOY, automaTarget: 'Attaquant : le bunker le plus proche. Défenseur : à 1” des bunkers.' },
-  { id: 's11', num: 'XI', name: 'Dominer les hauteurs', page: 187, deploy: DEPLOY, automaTarget: 'L’objectif le plus haut non contrôlé.' },
-  { id: 's12', num: 'XII', name: 'La Grande Guerre', page: 190, deploy: DEPLOY, automaTarget: 'Pas d’objectif : ta figurine la plus chère en vue.' },
+  { id: 'libre', num: '—', name: 'Partie libre', deploy: 6, summary: 'Table vide, place les objectifs toi-même.' },
+  { id: 's1', num: 'I', name: 'Revendiquer le No Man’s Land', page: 146, turns: 4, deploy: 6,
+    automaTarget: 'L’objectif non contrôlé le plus proche.',
+    summary: '4 tours. Fin de chaque tour : 2 PV par objectif contrôlé. Objectifs sur des ruines si possible.',
+    objectives: [{ x: 6, z: 12 }, { x: 30, z: 12 }, { x: 6, z: 24 }, { x: 30, z: 24 }] },
+  { id: 's2', num: 'II', name: 'Chasse aux héros', page: 149, turns: 5, deploy: 4,
+    automaTarget: 'Les objectifs ; cibles prioritaires : tes 3 ÉLITES les plus chers.',
+    summary: '5 tours, autant d’ÉLITES que possible. Après le déploiement, chacun note en secret jusqu’à 3 figurines. Événements météo à partir du tour 2. Fin de tour : 1 PV par objectif à 1” d’une de ses figurines + 1 PV par objectif contrôlé.',
+    objectives: [{ x: C - 10, z: C }, { x: C + 10, z: C },
+      { x: C - 5, z: C - 7, label: 'Mitrailleuse' }, { x: C + 5, z: C - 7, label: 'Batterie de canons' },
+      { x: C - 5, z: C + 7, label: 'Mitrailleuse' }, { x: C + 5, z: C + 7, label: 'Batterie de canons' }] },
+  { id: 's3', num: 'III', name: 'En quête de reliques', page: 153, turns: 4, deploy: 6,
+    automaTarget: 'Le reliquaire libre le plus proche ; le porteur reste à couvert.',
+    summary: '4 tours, renforts d3 par tour. Reliquaires 1 et 2 retirés à la fin du tour 1, 3 et 4 à la fin du tour 2. Tours 1–3 : 1 PV par Reliquaire saisi (4 max) ; tour 4 : 2 PV.',
+    objectives: [{ x: 6, z: 12, label: 'Reliquaire 1' }, { x: 30, z: 24, label: 'Reliquaire 2' },
+      { x: 6, z: 24, label: 'Reliquaire 3' }, { x: 30, z: 12, label: 'Reliquaire 4' },
+      { x: C - 6, z: C, label: 'Reliquaire 5' }, { x: C + 6, z: C, label: 'Reliquaire 6' }] },
+  { id: 's4', num: 'IV', name: 'Guerre de tranchées', page: 156, turns: 4, deploy: 6,
+    automaTarget: 'Attaquant : la tranchée la moins défendue. Défenseur : reste dans ses tranchées.',
+    summary: '4 tours, puis d6 : 1–2 fin, sinon 5e tour. Attaquant = plus de figurines ; le défenseur divise sa force par 2. 3 sections de tranchée de 8” dans la zone du défenseur, champ de mines de 12” devant. Fin de tour : défenseur 1 PV, attaquant 2 PV par section de 6”+ tenue.' },
+  { id: 's5', num: 'V', name: 'Train blindé', page: 159, turns: 5, deploy: 6,
+    automaTarget: 'La porte la plus proche, puis les caisses.',
+    summary: 'Livre : table de 48” × 48” (ici 36”). 5 tours. Trois wagons sur talus de 12” × 19” reliés par un pont ; batterie de canons sur le wagon central. Portes à déverrouiller, caisses à ouvrir.' },
+  { id: 's6', num: 'VI', name: 'Chasse au dragon', page: 163, turns: 4, deploy: 4,
+    automaTarget: 'Les paysans, puis le dragon.',
+    summary: '4 tours, puis d6 : 1–2 fin, sinon 5e tour. Dragon au centre, 6 Paysans à plus de 8” du Dragon, 6” les uns des autres et des zones.',
+    objectives: [{ x: C, z: C, label: 'Dragon' }] },
+  { id: 's7', num: 'VII', name: 'Raid de réapprovisionnement', page: 170, turns: 4, deploy: 6,
+    automaTarget: 'Attaquant : la cache la plus proche. Défenseur : reste à 3” de ses caches.',
+    summary: '4 tours, renforts d3 par tour. 6 caches posées à tour de rôle (6” des bords et entre elles, 1 max dans la zone du défenseur, aucune à 12” de l’attaquant). Attaquant : 1 PV par cache détruite ; défenseur : 2 PV par cache intacte.' },
+  { id: 's8', num: 'VIII', name: 'D’en dessous', page: 173, turns: 4, deploy: 4,
+    automaTarget: 'La fosse la plus proche ; avec 2 fioles, file vers son bord.',
+    summary: '4 tours, puis d6 : 1–2 fin, sinon 5e tour ; fin immédiate si la Bête s’éveille. 3 fioles par figurine ; 1 PV par fiole extraite.',
+    objectives: [{ x: C - 9, z: C, label: 'Fosse' }, { x: C, z: C, label: 'Fosse' }, { x: C + 9, z: C, label: 'Fosse' },
+      { x: C - 7, z: 10, label: 'Obus' }, { x: C + 7, z: 10, label: 'Obus' }, { x: C - 7, z: 26, label: 'Obus' }, { x: C + 7, z: 26, label: 'Obus' }] },
+  { id: 's9', num: 'IX', name: 'Champs de gloire', page: 180, turns: 4, deploy: 6,
+    automaTarget: 'Pas d’objectif : tes ÉLITES.',
+    summary: '4 tours, archétype Lignes de tranchées. Points de victoire uniquement par Exploits glorieux.' },
+  { id: 's10', num: 'X', name: 'Retenez votre souffle', page: 182, turns: 5, deploy: 6,
+    automaTarget: 'Attaquant : le bunker le plus proche. Défenseur : à 1” des bunkers.',
+    summary: 'Livre : table de 48” × 48”, attaquant 10”, champ de mines de 12”, défenseur 18” (ici 36”). 5 tours, puis d6 : 1–2 fin, sinon 6e tour. 6 sections de tranchée et 4 bunkers chez le défenseur ; nuages de gaz.' },
+  { id: 's11', num: 'XI', name: 'Dominer les hauteurs', page: 187, turns: 5, deploy: 6,
+    automaTarget: 'L’objectif le plus haut non contrôlé.',
+    summary: '5 tours. Objectifs sur des décors de plus de 6”, le central le plus haut. Objectif prioritaire secret (+3 PV chacun). Fin de tour : 2 PV par objectif contrôlé.',
+    objectives: [{ x: C, z: C, label: 'Objectif (le plus haut)' },
+      { x: C - 8, z: C - 8 }, { x: C + 8, z: C - 8 }, { x: C - 8, z: C + 8 }, { x: C + 8, z: C + 8 }] },
+  { id: 's12', num: 'XII', name: 'La Grande Guerre', page: 190, turns: 4, deploy: 6,
+    automaTarget: 'Pas d’objectif : ta figurine la plus chère en vue.',
+    summary: '4 tours. Pas d’Exploits glorieux : la victoire ou la mort.' },
 ];
 
 // Arbres de décision de l'automa (« Le Front sans joueur »).

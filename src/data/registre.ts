@@ -2,11 +2,11 @@
 // vers le format de bande du moteur, à l'aide du catalogue.
 
 import type { Ability, UnitProfile, Warband, Weapon } from './types';
-import { EQ, FACTIONS, OPTION_KEYWORDS, type CatEq } from './catalogue';
+import { EQ, FACTIONS, MERCS, optionKeywords, type CatEq } from './catalogue';
 
 interface RegEquip { eq: string; inclus?: boolean; base?: boolean; cout?: number }
 interface RegFig {
-  uid?: string; unite: string; nom?: string; options?: string[]; equip?: RegEquip[];
+  uid?: string; unite: string; merc?: boolean; nom?: string; options?: string[]; equip?: RegEquip[];
   adj?: { mvt?: number; tir?: number; cac?: number; arm?: number };
   coutPaye?: number; gloirePaye?: number; statut?: string; notes?: string;
 }
@@ -16,7 +16,8 @@ export interface Registre { format: 'registre-trench-crusade'; version?: number;
 export const isRegistre = (raw: unknown): raw is Registre =>
   !!raw && typeof raw === 'object' && (raw as Registre).format === 'registre-trench-crusade' && Array.isArray((raw as Registre).bandes);
 
-const COLORS: Record<string, string> = { pilleurs: '#3f6f73', antioche: '#6f7d4f', heretiques: '#7a2d26', affliction: '#8a7a5a', pelerins: '#8a7a5a', graal: '#5d6b2f', cour: '#6b2f5d', sultanat: '#9a7a35' };
+/** Couleur par faction mère ; les variantes prennent celle de leur faction. */
+const COLORS: Record<string, string> = { pilleurs: '#3f6f73', antioche: '#6f7d4f', heretiques: '#7a2d26', affliction: '#9b8a62', pelerins: '#8a6a4a', graal: '#5d6b2f', cour: '#6b2f5d', sultanat: '#9a7a35' };
 
 /** « +2 DÉS » → 2, « −1 DÉ » → −1, « – » → 0. */
 export function parseDice(s: string): number {
@@ -24,6 +25,9 @@ export function parseDice(s: string): number {
   return m ? parseInt(m[1], 10) : 0;
 }
 const firstNum = (s: string) => { const m = s.match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
+/** Socle : « 32 mm » → 32 ; socle ovale « 30 sur 60 mm » → 60 (le plus grand côté). */
+const baseSize = (s: string) => Math.max(0, ...(s.match(/\d+/g) ?? []).map(Number));
+const BEAST = /Lion|Taureau|Chien|Molosse|Bête|Hyène|Tique|Destrier|Monture|Requin|Léviathan|Homoncule|Cheval/i;
 
 /** Transforme une pièce d'équipement de type arme en une ou deux armes du moteur. */
 function toWeapons(e: CatEq): Weapon[] {
@@ -54,11 +58,12 @@ export function fromRegistre(reg: Registre): ImportReport {
     if (!figs.length) { warnings.push(`« ${b.nom} » : aucune figurine, ignorée.`); continue; }
     const fac = FACTIONS[b.faction];
     if (!fac) { warnings.push(`« ${b.nom} » : faction « ${b.faction} » absente du catalogue, ignorée.`); continue; }
+    const parent = fac.parent ? FACTIONS[fac.parent] : undefined;
     const units: UnitProfile[] = [];
     let total = 0;
     figs.forEach((f, i) => {
-      const u = fac.unites[f.unite];
-      if (!u) { warnings.push(`« ${b.nom} » : unité « ${f.unite} » inconnue (figurine ${f.nom ?? i + 1}).`); return; }
+      const u = f.merc ? MERCS[f.unite] : fac.unites[f.unite] ?? parent?.unites[f.unite];
+      if (!u) { warnings.push(`« ${b.nom} » : ${f.merc ? 'mercenaire' : 'unité'} « ${f.unite} » inconnu(e) (figurine ${f.nom ?? i + 1}).`); return; }
       const weapons: Weapon[] = [];
       const equipment: string[] = [];
       const keywords = new Set(u.mots);
@@ -73,9 +78,10 @@ export function fromRegistre(reg: Registre): ImportReport {
         for (const k of e.mots.split(',').map(s => s.trim())) if (/^(IMMUNITÉ|PEUR$|CHEF$)/.test(k)) keywords.add(k);
       }
       for (const o of f.options ?? []) {
-        if (OPTION_KEYWORDS[o]) keywords.add(OPTION_KEYWORDS[o]);
         const od = u.options?.find(x => x.id === o);
-        if (od) equipment.push(`Option : ${od.nom}`);
+        if (!od) { warnings.push(`« ${b.nom} » : option « ${o} » inconnue pour ${u.nom}.`); continue; }
+        for (const k of optionKeywords(od)) keywords.add(k);
+        equipment.push(`Option : ${od.nom} — ${od.texte}`);
       }
       const abilities: Ability[] = u.capacites.map(c => ({ name: c.nom, text: c.texte, type: c.action ? 'action' : 'passif' }));
       const ranged = parseDice(u.tir) + (f.adj?.tir ?? 0);
@@ -83,21 +89,26 @@ export function fromRegistre(reg: Registre): ImportReport {
       const kw = [...keywords];
       const look: UnitProfile['look'] = kw.includes('CHEF') ? 'officier'
         : weapons.some(w => /sniper/i.test(w.name)) ? 'tireur'
-        : /Aumônier|Infirmier|Choriste/.test(u.nom) ? 'pretre'
+        : BEAST.test(u.nom) ? 'bete'
+        : /Aumônier|Infirmier|Choriste|Prêtre|Sœur|Moine|Diacre|Évêque|Sorcier/.test(u.nom) ? 'pretre'
         : kw.includes('FORT') || armour >= 2 ? 'lourd' : 'soldat';
       const cost = (f.coutPaye ?? u.cout) + (f.equip ?? []).reduce((n, it) => n + (it.cout ?? 0), 0);
       total += cost;
       units.push({
         id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || kw.includes('ÉLITE'),
-        cost, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
-        armour: armour + (f.adj?.arm ?? 0), base: firstNum(u.socle) || 32, keywords: kw.filter(k => k !== 'ÉLITE'),
+        cost, costGlory: f.gloirePaye ?? u.gloire ?? 0, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
+        armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, keywords: kw.filter(k => k !== 'ÉLITE'),
         weapons, equipment, abilities, look,
       });
     });
     if (!units.length) continue;
     bands.push({
-      id: `reg-${b.id ?? b.nom}`, name: b.nom, faction: fac.nom, color: COLORS[b.faction] ?? '#8a7a5a',
-      notes: [`${total} ducats${b.budget ? ` / ${b.budget}` : ''}`, b.notes].filter(Boolean).join(' · '), units,
+      id: `reg-${b.id ?? b.nom}`, name: b.nom,
+      // Le nom de la faction mère est gardé : la règle du Graal noir (Moral) se base sur « Graal ».
+      faction: parent ? `${fac.nom} (${parent.nom})` : fac.nom,
+      color: COLORS[fac.parent ?? b.faction] ?? '#8a7a5a',
+      notes: [`${total} ducats${b.budget ? ` / ${b.budget}` : ''}`,
+        fac.regles?.length ? `Règles de faction : ${fac.regles.map(r => r.nom).join(', ')}` : '', b.notes].filter(Boolean).join(' · '), units,
     });
   }
   return { bands, warnings };

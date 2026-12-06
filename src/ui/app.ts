@@ -56,6 +56,7 @@ export class App {
     const sc = SCENARIOS.find(s => s.id === g.scenarioId)!;
     $('#gameName').textContent = g.name;
     $('#scenario').textContent = `${sc.num !== '—' ? sc.num + ' · ' : ''}${sc.name}${sc.page ? ` (p. ${sc.page})` : ''}`;
+    $('#scenario').title = sc.summary ?? '';
     $('#turn').textContent = String(g.turn);
     $<HTMLSelectElement>('#phase').value = g.phase;
     $('#initiative').textContent = g.initiative == null ? '—' : g.sides[g.initiative].warband.name;
