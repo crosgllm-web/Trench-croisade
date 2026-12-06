@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { FACTIONS, MERCS } from './data/catalogue';
 import { fromRegistre, type Registre } from './data/registre';
 import type { UnitProfile } from './data/types';
-import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel, syncLibrary } from './three/figures';
+import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from './three/figures';
 import { designKey } from './three/minis/designs';
 
 const WIKI = 'https://static.wikia.nocookie.net/trench-crusade/images/';
@@ -173,6 +173,13 @@ document.getElementById('export')!.onclick = async () => {
   const lines = entries.map(e => { const id = e.p.model ?? e.key; const f = fb[id]; return f?.v || f?.c ? `${f.v === 'ok' ? '✓' : f.v === 'ko' ? '✗' : '·'} ${e.name} (${id})${f.c ? ' : ' + f.c : ''}` : ''; }).filter(Boolean);
   await navigator.clipboard.writeText(lines.join('\n') || 'Aucun retour.');
   (document.getElementById('export') as HTMLButtonElement).textContent = 'Copié !';
+};
+const libdir = document.getElementById('libdir') as HTMLInputElement;
+libdir.onchange = async () => {
+  if (!libdir.files?.length) return;
+  try { const keys = await importLibraryFiles(libdir.files); for (const c of cards) if (keys.includes('unit:' + c.e.key)) await refreshCustom(c); alert(`${keys.length} modèle(s) importé(s) dans ce navigateur.`); }
+  catch (err) { alert('Import impossible : ' + (err as Error).message); }
+  libdir.value = '';
 };
 stats();
 syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); }).catch(() => {});

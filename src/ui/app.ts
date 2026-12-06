@@ -9,7 +9,7 @@ import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, placementEr
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
 import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
-import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary } from '../three/figures';
+import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import type { Warband } from '../data/types';
@@ -674,6 +674,9 @@ export class App {
           <ul class="saves">${customWarbands().map(w => `<li><span><b>${esc(w.name)}</b><small>${esc(w.faction)} · ${w.units.length} figurines</small></span><button class="sm ghost" data-delband="${esc(w.id)}">✕</button></li>`).join('') || '<li class="small">Aucune bande importée : les deux bandes d’exemple sont disponibles.</li>'}</ul>
           <label class="filebtn">Importer une bande (.json)<input type="file" accept=".json" id="importBand" hidden multiple></label>
           <p class="small">Format : voir docs/FORMAT-BANDES.md dans le dépôt.</p>
+          <h3>Figurines 3D</h3>
+          <label class="filebtn" title="Dossier contenant index.json et tes fichiers STL : copiés dans ce navigateur, une fois par appareil">Importer ma bibliothèque de modèles<input type="file" id="importLib" webkitdirectory multiple hidden></label>
+          <p class="small"><a href="./figurines.html" target="_blank">Voir et valider les figurines</a></p>
         </section>
       </div>`, !store.g);
     $('#newGame').addEventListener('submit', e => {
@@ -698,6 +701,12 @@ export class App {
       const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return;
       try { const g = JSON.parse(await file.text()) as GameState; if (!g.sides || !g.minis) throw new Error('fichier de partie invalide'); g.id = uid(); this.open(g); }
       catch (err) { alert('Import impossible : ' + (err as Error).message); }
+    });
+    $('#importLib').addEventListener('change', async e => {
+      const inp = e.target as HTMLInputElement; if (!inp.files?.length) return;
+      try { const keys = await importLibraryFiles(inp.files); keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); this.toast(`${keys.length} modèle(s) 3D importé(s) dans ce navigateur.`); }
+      catch (err) { alert('Import impossible : ' + (err as Error).message); }
+      inp.value = '';
     });
     $('#importBand').addEventListener('change', async e => {
       const files = Array.from((e.target as HTMLInputElement).files ?? []);

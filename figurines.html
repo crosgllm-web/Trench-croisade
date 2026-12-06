@@ -8,6 +8,7 @@
   <style>
     body { margin: 0; background: #1b1814; color: #e8dfca; font: 14px/1.4 Georgia, serif; }
     header { position: sticky; top: 0; z-index: 2; background: #1b1814ee; padding: 10px 18px; border-bottom: 1px solid #4a3f30; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    header .lib { background: #2c261f; color: #e8dfca; border: 1px solid #5a4c38; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 13px; text-decoration: none; }
     header h1 { font-size: 18px; margin: 0 12px 0 0; color: #d9b45a; }
     header button, header select { background: #2c261f; color: #e8dfca; border: 1px solid #5a4c38; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
     #stats { color: #a89878; }
@@ -34,6 +35,8 @@
     <h1>Figurines — validation</h1>
     <select id="filter"></select>
     <button id="export">Copier mes retours</button>
+    <label class="lib" title="Choisis le dossier qui contient index.json et tes fichiers STL : ils sont copiés dans ce navigateur (une fois par appareil)">Importer ma bibliothèque de modèles<input type="file" id="libdir" webkitdirectory multiple hidden></label>
+    <a href="./" class="lib">← Retour au jeu</a>
     <span id="stats"></span>
   </header>
   <main id="root"></main>

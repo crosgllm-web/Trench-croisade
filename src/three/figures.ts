@@ -274,3 +274,22 @@ export async function syncLibrary(): Promise<string[]> {
   }
   return done;
 }
+
+/** Importe un dossier de modèles choisi par le joueur (index.json + fichiers 3D),
+ *  pour retrouver sa bibliothèque sur un autre appareil sans la publier. */
+export async function importLibraryFiles(files: FileList | File[]): Promise<string[]> {
+  const list = [...files];
+  const byName = new Map(list.map(f => [f.name.toLowerCase(), f]));
+  const idxFile = byName.get('index.json');
+  if (!idxFile) throw new Error('index.json introuvable dans le dossier choisi');
+  const idx = JSON.parse(await idxFile.text()) as Record<string, { file: string; rotY?: number; tint?: string }>;
+  const done: string[] = [];
+  for (const [unit, e] of Object.entries(idx)) {
+    const f = byName.get(e.file.split('/').pop()!.toLowerCase());
+    if (!f) continue;
+    const key = 'unit:' + unit;
+    await putModel(key, { name: `lib:${e.file}`, ext: e.file.split('.').pop()!.toLowerCase(), data: await f.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint });
+    invalidateModel(key); done.push(key);
+  }
+  return done;
+}
