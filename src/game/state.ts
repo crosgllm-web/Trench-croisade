@@ -69,11 +69,24 @@ export function newGame(a: Warband, b: Warband, scenarioId = 'libre', control: C
   };
   ([0, 1] as const).forEach(side => {
     const units = g.sides[side].warband.units;
-    units.forEach((u, i) => {
-      // Déploiement par défaut : en ligne, dans sa zone (côté 0 en bas, côté 1 en haut).
-      const spacing = Math.min(2.2, (TABLE_SIZE - 4) / Math.max(1, units.length));
-      const x = TABLE_SIZE / 2 + (i - (units.length - 1) / 2) * spacing;
-      const z = side === 0 ? TABLE_SIZE - 3 : 3;
+    // Déploiement par défaut : en lignes centrées dans sa zone (côté 0 en bas, côté 1 en haut), socles espacés de ½”.
+    const rows: { u: UnitProfile; w: number }[][] = [[]];
+    let width = 0;
+    for (const u of units) {
+      const w = u.base * MM + 0.5;
+      if (width + w > TABLE_SIZE - 2 && rows[rows.length - 1].length) { rows.push([]); width = 0; }
+      rows[rows.length - 1].push({ u, w }); width += w;
+    }
+    const pos = new Map<UnitProfile, { x: number; z: number }>();
+    let depth = 1.5;
+    for (const row of rows) {
+      const total = row.reduce((t, r) => t + r.w, 0), rowDepth = Math.max(...row.map(r => r.u.base * MM)) + 0.5;
+      let x = (TABLE_SIZE - total) / 2;
+      for (const r of row) { pos.set(r.u, { x: x + r.w / 2, z: side === 0 ? TABLE_SIZE - depth - rowDepth / 2 : depth + rowDepth / 2 }); x += r.w; }
+      depth += rowDepth;
+    }
+    units.forEach(u => {
+      const { x, z } = pos.get(u)!;
       g.minis.push({ uid: uid(), side, profileId: u.id, x, z, rot: side === 0 ? 0 : Math.PI, placed: true,
         activated: false, down: false, ooa: false, blood: 0, blessing: blessedCount(u), used: [] });
     });
@@ -94,7 +107,27 @@ export function profileOf(g: GameState, m: MiniState): UnitProfile {
   return p;
 }
 
+/** Rayon du socle (le plus grand pour un ovale). */
 export const baseRadius = (p: UnitProfile) => (p.base * MM) / 2;
+
+/** Rayon du socle de `m` dans la direction (dx, dz). Socle ovale : longueur dans l'axe de la figurine. */
+export function radiusToward(g: GameState, m: MiniState, dx: number, dz: number): number {
+  const p = profileOf(g, m);
+  const a = (p.base * MM) / 2;
+  if (!p.baseW || p.baseW >= p.base) return a;
+  const b = (p.baseW * MM) / 2;
+  const len = Math.hypot(dx, dz); if (len < 1e-9) return b;
+  // Angle entre la direction et l'axe de la figurine (rotation.y = rot : avant = (sin rot, cos rot)).
+  const cos = (dx * Math.sin(m.rot) + dz * Math.cos(m.rot)) / len, sin = Math.sqrt(Math.max(0, 1 - cos * cos));
+  return (a * b) / Math.hypot(b * cos, a * sin);
+}
+
+/** Distance socle à socle entre `a` (placée en ax, az) et `b`. Négative si les socles se chevauchent. */
+export function baseGapSigned(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z): number {
+  const dx = b.x - ax, dz = b.z - az;
+  return Math.hypot(dx, dz) - radiusToward(g, { ...a, x: ax, z: az }, dx, dz) - radiusToward(g, b, -dx, -dz);
+}
+export const baseGap = (g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) => Math.max(0, baseGapSigned(g, a, b, ax, az));
 
 // ---------------------------------------------------------------------------
 // Magasin : un seul état, des abonnés, annulation et sauvegarde automatique.

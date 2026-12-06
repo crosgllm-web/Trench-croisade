@@ -14,7 +14,7 @@ import { store, profileOf, baseRadius, TABLE_SIZE } from '../game/state';
 import type { Weapon } from '../data/types';
 import { guessProfile, type AutomaProfile } from '../data/rules';
 import { actionState, engagedWith, enemiesOf, gap, hasKw, moveOf, type Activation } from '../game/activation';
-import { pathInfo, sight, type PathInfo } from '../game/terrain';
+import { pathInfo, sight, placementError, crossesEnemy, passesNearEnemy, type PathInfo } from '../game/terrain';
 import type { AttackOptions } from '../game/dice';
 
 const LS = 'tc-ai';
@@ -396,12 +396,13 @@ export class AI {
       const d = Math.hypot(toward.x - m.x, toward.z - m.z) || 1;
       for (let k = 1; k <= 12; k++) { const t = Math.min(max, d) * (k / 12); pts.push({ x: m.x + (toward.x - m.x) / d * t, z: m.z + (toward.z - m.z) / d * t }); }
     }
-    const others = g.minis.filter(o => o.uid !== m.uid && !o.ooa);
     let best: { x: number; z: number; s: number } | null = null;
     for (const q of pts) {
       if (q.x < r + 0.2 || q.z < r + 0.2 || q.x > TABLE_SIZE - r - 0.2 || q.z > TABLE_SIZE - r - 0.2) continue;
-      if (others.some(o => Math.hypot(o.x - q.x, o.z - q.z) < r + baseRadius(profileOf(g, o)) + 0.05)) continue;
+      if (placementError(g, m, q.x, q.z)) continue;
       if (!allowEngage && engagedWith(g, m, q.x, q.z).length) continue;
+      if (crossesEnemy(g, m, q.x, q.z)) continue;
+      if (!allowEngage && passesNearEnemy(g, m, q.x, q.z)) continue;
       const fly = (p.keywords ?? []).some(k => /^VOL\b/.test(k));
       const info = fly ? { cost: Math.hypot(q.x - m.x, q.z - m.z) } : pathInfo(g, m.x, m.z, q.x, q.z, r);
       if (info.impassable || info.cost > max + 0.01) continue;

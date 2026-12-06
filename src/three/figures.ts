@@ -151,7 +151,7 @@ export function proceduralFigure(p: UnitProfile, color: string): THREE.Group {
 export function scaleForBase(baseMm: number) { return Math.max(0.8, Math.min(2.2, baseMm / 32)); }
 
 /** Socle noir biseauté avec liseré à la couleur de la bande. */
-export function makeBase(baseMm: number, color: string): THREE.Group {
+export function makeBase(baseMm: number, color: string, widthMm?: number): THREE.Group {
   const r = (baseMm * MM) / 2;
   const g = new THREE.Group();
   const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r, 0.12, 40), mat('#2a2622', 0.9));
@@ -161,6 +161,8 @@ export function makeBase(baseMm: number, color: string): THREE.Group {
   flock.position.y = 0.125; flock.receiveShadow = true; g.add(flock);
   const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.97, 0.025, 6, 48), mat(color, 0.6));
   rim.rotation.x = Math.PI / 2; rim.position.y = 0.1; g.add(rim);
+  // Socle ovale : la longueur est dans l'axe de la figurine (z local).
+  if (widthMm && widthMm < baseMm) g.scale.x = widthMm / baseMm;
   return g;
 }
 

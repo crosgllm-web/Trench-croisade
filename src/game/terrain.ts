@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import type { GameState, MiniState } from './state';
-import { profileOf } from './state';
+import { profileOf, baseRadius, baseGapSigned, TABLE_SIZE } from './state';
 
 export type TerrainKind = 'mur' | 'muret' | 'sacs' | 'barbeles' | 'cratere' | 'decombres' | 'bois'
   | 'ruine' | 'ruine-angle' | 'batiment' | 'monument' | 'tranchee';
@@ -37,22 +37,24 @@ export interface TerrainDef {
   impassable?: boolean;
   /** Les volumes de plus de 1” se franchissent par escalade (jet risqué). */
   climb?: boolean;
+  /** Volumes pleins (murs, sacs, troncs…) : on peut les franchir, pas s'y arrêter dessus. */
+  solid?: boolean;
   help: string;
 }
 
 export const TERRAIN: Record<TerrainKind, TerrainDef> = {
-  mur: { label: 'Mur', w: 6, d: 0.5, h: 2.5, climb: true, help: 'Bloque la vue ; escalade (jet risqué) pour le franchir.' },
-  muret: { label: 'Muret', w: 4, d: 0.5, h: 0.8, help: 'Couvert ; se franchit librement (moins de 1”).' },
-  sacs: { label: 'Sacs de sable', w: 4, d: 1, h: 0.9, help: 'Couvert ; se franchit librement.' },
+  mur: { label: 'Mur', w: 6, d: 0.5, h: 2.5, climb: true, solid: true, help: 'Bloque la vue ; escalade (jet risqué) pour le franchir.' },
+  muret: { label: 'Muret', w: 4, d: 0.5, h: 0.8, solid: true, help: 'Couvert ; se franchit librement (moins de 1”).' },
+  sacs: { label: 'Sacs de sable', w: 4, d: 1, h: 0.9, solid: true, help: 'Couvert ; se franchit librement.' },
   barbeles: { label: 'Barbelés', w: 6, d: 1.2, h: 0.7, dangerous: true, help: 'TERRAIN DANGEREUX : jet risqué pour le traverser.' },
   cratere: { label: 'Cratère', w: 5, d: 5, h: 0.6, round: true, difficult: true, help: 'TERRAIN DIFFICILE ; le rebord donne le couvert.' },
   decombres: { label: 'Décombres', w: 4, d: 3, h: 0.7, difficult: true, help: 'TERRAIN DIFFICILE ; couvert.' },
-  bois: { label: 'Arbres morts', w: 7, d: 5, h: 3.5, difficult: true, help: 'TERRAIN DIFFICILE ; les troncs gênent la vue.' },
-  ruine: { label: 'Ruine', w: 6, d: 6, h: 3, climb: true, help: 'Murs percés : couvert et vue partielle ; escalade pour passer les murs.' },
-  'ruine-angle': { label: 'Ruine d’angle', w: 5, d: 5, h: 3, climb: true, help: 'Deux murs en L.' },
+  bois: { label: 'Arbres morts', w: 7, d: 5, h: 3.5, difficult: true, solid: true, help: 'TERRAIN DIFFICILE ; les troncs gênent la vue.' },
+  ruine: { label: 'Ruine', w: 6, d: 6, h: 3, climb: true, solid: true, help: 'Murs percés : couvert et vue partielle ; escalade pour passer les murs.' },
+  'ruine-angle': { label: 'Ruine d’angle', w: 5, d: 5, h: 3, climb: true, solid: true, help: 'Deux murs en L.' },
   batiment: { label: 'Bâtiment', w: 5, d: 4, h: 4.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE ; bloque la vue.' },
   monument: { label: 'Monument', w: 2, d: 2, h: 3.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE (statue, calvaire).' },
-  tranchee: { label: 'Tranchée', w: 8, d: 3, h: 1, help: 'Parapets de sacs de sable des deux côtés : couvert ; se franchissent librement.' },
+  tranchee: { label: 'Tranchée', w: 8, d: 3, h: 1, solid: true, help: 'Parapets de sacs de sable des deux côtés : couvert ; se franchissent librement.' },
 };
 
 /** Boîte en coordonnées locales du décor (centre cx, cz ; demi-tailles hx, hz ; de y0 à y1). */
@@ -244,6 +246,53 @@ export function pathInfo(g: GameState, x0: number, z0: number, x1: number, z1: n
   if (info.climb) extra += 2 * TERRAIN[info.climb.kind].h;
   info.cost = len + extra;
   return info;
+}
+
+/**
+ * Peut-on poser la figurine en (x, z) ? (p. 30, « Placement des figurines ») : pas de chevauchement
+ * avec un TERRAIN INFRANCHISSABLE, un obstacle plein (mur, sacs de sable, tronc…) ni le socle d'une
+ * autre figurine, et plus de la moitié du socle sur la table. Renvoie un message, ou null si c'est permis.
+ */
+export function placementError(g: GameState, m: MiniState, x: number, z: number): string | null {
+  const r = baseRadius(profileOf(g, m));
+  if (x < 0 || z < 0 || x > TABLE_SIZE || z > TABLE_SIZE) return 'Plus de la moitié du socle doit reposer sur la table.';
+  for (const o of g.minis) {
+    if (o.uid === m.uid || o.ooa || !o.placed) continue;
+    if (baseGapSigned(g, m, o, x, z) < -0.02) return `Le socle chevaucherait celui de ${profileOf(g, o).name}.`;
+  }
+  for (const t of g.terrain ?? []) {
+    const def = TERRAIN[t.kind];
+    if (def.impassable && inFootprint(t, x, z, r - 0.03)) return `${def.label} : TERRAIN INFRANCHISSABLE, on ne peut pas y poser une figurine.`;
+    if (def.solid && volumes(t).some(v => v.y1 > 0.3 && distToVol(t, v, x, z) < r - 0.03)) return `On ne peut pas s’arrêter sur ${def.label.toLowerCase()} : place la figurine à côté.`;
+  }
+  return null;
+}
+
+/** Un trajet en ligne droite traverse-t-il le socle d'une figurine ennemie ? (on ne peut traverser que des amies) */
+export function crossesEnemy(g: GameState, m: MiniState, x1: number, z1: number, ignore?: string): MiniState | null {
+  const len = Math.hypot(x1 - m.x, z1 - m.z), n = Math.max(1, Math.ceil(len / 0.1));
+  for (const o of g.minis) {
+    if (o.side === m.side || o.ooa || o.uid === ignore) continue;
+    if (baseGapSigned(g, m, o) < 0) continue; // déjà au contact au départ
+    for (let i = 1; i <= n; i++) {
+      const k = i / n;
+      if (baseGapSigned(g, m, o, m.x + (x1 - m.x) * k, m.z + (z1 - m.z) * k) < -0.02) return o;
+    }
+  }
+  return null;
+}
+
+/** Ennemi dont le trajet passe à 1” ou moins (interdit hors charge), parmi ceux qui n'étaient pas déjà à 1”. */
+export function passesNearEnemy(g: GameState, m: MiniState, x1: number, z1: number): MiniState | null {
+  const len = Math.hypot(x1 - m.x, z1 - m.z), n = Math.max(1, Math.ceil(len / 0.1));
+  for (const o of g.minis) {
+    if (o.side === m.side || o.ooa || baseGapSigned(g, m, o) <= 1 + 1e-6) continue;
+    for (let i = 1; i <= n; i++) {
+      const k = i / n;
+      if (baseGapSigned(g, m, o, m.x + (x1 - m.x) * k, m.z + (z1 - m.z) * k) <= 1 + 1e-6) return o;
+    }
+  }
+  return null;
 }
 
 /** Décor dangereux dans lequel se trouve la figurine (jet risqué au début de son activation). */

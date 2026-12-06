@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import type { GameState, MiniState } from '../game/state';
-import { TABLE_SIZE, profileOf, baseRadius } from '../game/state';
+import { TABLE_SIZE, profileOf, baseRadius, baseGap } from '../game/state';
 import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
 import { buildTerrain, outline } from './terrain3d';
 import { activationToken, TOKEN_RADIUS } from './tokens';
 import { diceThemeFor } from './dice3d';
-import { sight, pathInfo, TERRAIN } from '../game/terrain';
+import { sight, pathInfo, placementError, crossesEnemy, TERRAIN } from '../game/terrain';
 
 export type Tool = 'select' | 'measure' | 'target';
 export type MoveKind = 'deplacement' | 'course' | 'charge' | 'repli' | 'libre';
@@ -216,7 +216,7 @@ export class Board {
       const p = profileOf(g, m);
       const color = g.sides[m.side].warband.color;
       const modelKey = `${g.sides[m.side].warband.id}/${p.id}`;
-      const sig = [p.base, p.look, color, this.modelKeys.has(modelKey) ? 'custom' : 'proc'].join('|');
+      const sig = [p.base, p.baseW, p.look, color, this.modelKeys.has(modelKey) ? 'custom' : 'proc'].join('|');
       let v = this.views.get(m.uid);
       if (!v || v.key !== sig) {
         if (v) this.scene.remove(v.root);
@@ -239,7 +239,7 @@ export class Board {
     const color = g.sides[m.side].warband.color;
     const root = new THREE.Group();
     root.userData.uid = m.uid;
-    const base = makeBase(p.base, color);
+    const base = makeBase(p.base, color, p.baseW);
     root.add(base);
     const body = new THREE.Group();
     body.position.y = 0.13;
@@ -604,11 +604,13 @@ export class Board {
     const fly = (p.keywords ?? []).some(k => /^VOL/.test(k));
     const info = armed && !fly ? pathInfo(g, m.x, m.z, x, z, baseRadius(p)) : null;
     const cost = info?.cost ?? d;
-    const bad = cost > mv + 1e-3 || !!info?.impassable;
+    const place = placementError(g, m, x, z);
+    const thru = armed ? crossesEnemy(g, m, x, z) : null;
+    const bad = cost > mv + 1e-3 || !!info?.impassable || !!place || !!thru;
     const col = bad ? '#e05a4a' : info?.dangerous || info?.climb ? '#e0b44a' : '#bfe08a';
     const ln = line(new THREE.Vector3(m.x, 0.05, m.z), new THREE.Vector3(x, 0.05, z), col);
     this.overlay.add(ln);
-    const notes = [info?.impassable ? 'infranchissable' : '', cost > d + 0.05 ? `compte ${fmtIn(cost)}` : '', info?.climb ? 'escalade : jet risqué' : '', info?.dangerous ? 'terrain dangereux : jet risqué' : ''].filter(Boolean);
+    const notes = [place ? 'emplacement interdit : ' + place : thru ? 'traverse une figurine ennemie' : '', info?.impassable && !place ? 'infranchissable' : '', cost > d + 0.05 ? `compte ${fmtIn(cost)}` : '', info?.climb ? 'escalade : jet risqué' : '', info?.dangerous ? 'terrain dangereux : jet risqué' : ''].filter(Boolean);
     if (notes.length) this.overlay.add(tag(new THREE.Vector3(x, 3, z), notes.join(' · '), col));
     // Fantôme à la position de départ
     const ghost = new THREE.Mesh(new THREE.CircleGeometry(baseRadius(p), 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.2, depthWrite: false }));
@@ -699,7 +701,7 @@ export class Board {
 
 // ------------------------------------------------------------------ utilitaires
 export function edgeDist(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) {
-  return Math.max(0, Math.hypot(ax - b.x, az - b.z) - baseRadius(profileOf(g, a)) - baseRadius(profileOf(g, b)));
+  return baseGap(g, a, b, ax, az);
 }
 /** Vide un groupe en retirant aussi les étiquettes HTML (CSS2D) qu'il contient, même imbriquées. */
 function clearGroup(grp: THREE.Object3D) {

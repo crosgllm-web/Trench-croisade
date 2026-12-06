@@ -5,7 +5,7 @@ import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
 import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
 import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, plainInjury, type AttackOptions, type AttackResult, type Roll } from '../game/dice';
-import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
+import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
 import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
@@ -216,6 +216,8 @@ export class App {
     const name = profileOf(g, m).name;
     const a = g.activation;
     if (armed && a?.uid === uid && a.pending) { void this.performMove(uid, x, z, rot); return; }
+    const perr = placementError(g, { ...m, rot }, x, z);
+    if (perr) { this.toast(perr); store.emit(); return; }
     store.commit(gg => {
       const q = gg.minis.find(v => v.uid === uid)!;
       q.x = x; q.z = z; q.rot = rot;
@@ -228,8 +230,14 @@ export class App {
     if (!a || a.uid !== uid || !a.pending) return false;
     const p = profileOf(g, m), name = p.name, dist = Math.hypot(x - m.x, z - m.z);
     const refuse = (msg: string) => { this.toast(msg); store.emit(); return false; };
-    const err = checkMoveEnd(g, a, m, x, z);
+    const err = checkMoveEnd(g, a, m, x, z) ?? placementError(g, { ...m, rot: rot ?? m.rot }, x, z);
     if (err) return refuse(err);
+    const thru = crossesEnemy(g, m, x, z);
+    if (thru) return refuse(`On ne peut pas traverser le socle de ${profileOf(g, thru).name} (figurine ennemie) : contourne-la.`);
+    if (a.pending.kind === 'deplacement' || a.pending.kind === 'course') {
+      const near = passesNearEnemy(g, m, x, z);
+      if (near) return refuse(`Le trajet passe à 1” ou moins de ${profileOf(g, near).name} : seule une Charge le permet.`);
+    }
     const fly = (p.keywords ?? []).some(k => /^VOL\b/.test(k));
     const info: PathInfo = fly ? { cost: dist } : pathInfo(g, m.x, m.z, x, z, baseRadius(p));
     if (info.impassable) return refuse(`${TERRAIN[info.impassable.kind].label} : TERRAIN INFRANCHISSABLE, contourne-le.`);

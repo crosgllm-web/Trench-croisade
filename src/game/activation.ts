@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import type { GameState, MiniState } from './state';
-import { profileOf } from './state';
+import { profileOf, baseGap } from './state';
 import type { Weapon } from '../data/types';
 
 export type MoveAction = 'deplacement' | 'course' | 'charge' | 'repli';
@@ -38,8 +38,7 @@ export const hasKw = (w: Weapon, k: string) => kws(w).some(x => x.startsWith(k))
 
 /** Distance socle à socle entre deux figurines. */
 export function gap(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) {
-  const r = (m: MiniState) => (profileOf(g, m).base / 25.4) / 2;
-  return Math.max(0, Math.hypot(ax - b.x, az - b.z) - r(a) - r(b));
+  return baseGap(g, a, b, ax, az);
 }
 
 export const enemiesOf = (g: GameState, m: MiniState) => g.minis.filter(o => o.side !== m.side && !o.ooa && o.placed);

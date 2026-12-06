@@ -27,6 +27,8 @@ export function parseDice(s: string): number {
 const firstNum = (s: string) => { const m = s.match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
 /** Socle : « 32 mm » → 32 ; socle ovale « 30 sur 60 mm » → 60 (le plus grand côté). */
 const baseSize = (s: string) => Math.max(0, ...(s.match(/\d+/g) ?? []).map(Number));
+/** Largeur d'un socle ovale (« 30 sur 60 mm » → 30), sinon undefined. */
+const baseWidth = (s: string) => { const n = (s.match(/\d+/g) ?? []).map(Number); return n.length > 1 ? Math.min(...n) : undefined; };
 const BEAST = /Lion|Taureau|Chien|Molosse|Bête|Hyène|Tique|Destrier|Monture|Requin|Léviathan|Homoncule|Cheval/i;
 
 /** Transforme une pièce d'équipement de type arme en une ou deux armes du moteur. */
@@ -97,7 +99,7 @@ export function fromRegistre(reg: Registre): ImportReport {
       units.push({
         id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || kw.includes('ÉLITE'),
         cost, costGlory: f.gloirePaye ?? u.gloire ?? 0, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
-        armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, keywords: kw.filter(k => k !== 'ÉLITE'),
+        armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, baseW: baseWidth(u.socle), keywords: kw.filter(k => k !== 'ÉLITE'),
         weapons, equipment, abilities, look,
       });
     });

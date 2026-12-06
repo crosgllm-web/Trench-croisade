@@ -42,6 +42,8 @@ export interface UnitProfile {
   armour: number;
   /** Diamètre du socle en mm (25, 32, 40, 50, 60…). */
   base: number;
+  /** Socle ovale (« 30 sur 60 mm ») : largeur en mm ; `base` est alors la longueur, dans l'axe de la figurine. */
+  baseW?: number;
   keywords?: string[];
   weapons: Weapon[];
   equipment?: string[];

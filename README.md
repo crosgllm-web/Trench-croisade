@@ -39,6 +39,10 @@ Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produ
   1” d’un ennemi (sauf charge) ou, pour un repli, à 1” ou moins.
 - **Jeton d’activation** : une figurine activée reçoit à côté de son socle un jeton sculpté (bordure, épines, crânes)
   avec le symbole de sa faction en relief, aux couleurs de la bande.
+- **Socles et placement** (p. 30 et 35) : tailles de socle du livre (rondes ou ovales, ex. 30 × 60 mm), distances
+  mesurées socle à socle. On ne peut pas poser une figurine sur le socle d’une autre, sur un TERRAIN
+  INFRANCHISSABLE ni sur un obstacle plein (mur, sacs de sable, tronc), ni traverser une figurine ennemie ; hors
+  charge, le trajet ne peut pas passer à 1” d’un ennemi. Les figurines amies se traversent.
 - **Placement libre** : Maj + glisser (déploiement, corrections), et un volet « Hors activation » sur la carte pour
   les attaques de réaction. Rotation avec R / Maj+R ou Alt + molette.
 - **Dés 3D** à la manière de Dice So Nice : vraie physique, son de roulement, dés gardés mis en évidence, dés aux
