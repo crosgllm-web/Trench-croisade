@@ -1,15 +1,17 @@
 import type { GameState, MiniState, Control, Phase } from '../game/state';
 import { store, newGame, profileOf, listSaves, readSave, deleteSave, currentSaveId, customWarbands, saveCustomWarband,
-  deleteCustomWarband, validateWarband, uid, TABLE_SIZE } from '../game/state';
+  deleteCustomWarband, validateWarband, uid, TABLE_SIZE, baseRadius } from '../game/state';
 import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
 import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
-import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, type AttackOptions, type Roll } from '../game/dice';
+import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, plainInjury, type AttackOptions, type AttackResult, type Roll } from '../game/dice';
+import { TERRAIN, generateBattlefield, pathInfo, dangerousAt, sight, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
 import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
 import { putModel, deleteModel, listModelKeys, invalidateModel } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
+import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import type { Warband } from '../data/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -20,10 +22,13 @@ const PHASES: Record<Phase, string> = { deploiement: 'Déploiement', initiative:
 export class App {
   board: Board;
   listSide: 0 | 1 = 0;
-  rightTab: 'carte' | 'des' | 'journal' | 'automa' = 'carte';
+  rightTab: 'carte' | 'des' | 'journal' | 'automa' | 'decors' = 'carte';
   /** Cible attendue : attaque (weapon ≥ 0) ou charge. `free` : hors activation. */
   pending: { attacker: string; weapon: number; free?: boolean; charge?: boolean } | null = null;
   dice: Dice3D;
+  ai: AI;
+  /** L'IA joue : on n'affiche pas les consignes destinées au joueur. */
+  aiBusy = false;
   automa = { prof: null as AutomaProfile | null, actPath: [] as boolean[], profPath: [] as boolean[] };
 
   constructor() {
@@ -36,8 +41,11 @@ export class App {
       objectiveMoved: (id, x, z) => store.commit(g => { const o = g.objectives.find(q => q.id === id); if (o) { o.x = x; o.z = z; } }),
       target: uid => this.onTarget(uid),
       cancelTool: () => this.cancelTarget(),
+      terrainSelect: id => { this.board.selectTerrain(id); if (store.g) this.renderRight(store.g); },
+      terrainMoved: (id, x, z) => store.commit(g => { const t = g.terrain?.find(q => q.id === id); if (t) { t.x = x; t.z = z; } }),
     });
     this.dice = new Dice3D($('#viewport'));
+    this.ai = new AI(this);
     store.subscribe(g => this.render(g));
     this.bind();
     listModelKeys().then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); }).catch(() => {});
@@ -114,9 +122,55 @@ export class App {
         <label><input type="checkbox" id="pSound" ${pr.sound ? 'checked' : ''}> Son de roulement</label>
         <label>Volume <input type="range" id="pVol" min="0" max="1" step="0.05" value="${pr.volume}"></label>
         <p class="small">Clic sur les dés pour passer l’animation.</p></section>`);
+    } else if (this.rightTab === 'decors') {
+      body.innerHTML = this.terrainPanel(g);
     } else {
       body.innerHTML = this.automaPanel(g);
     }
+    this.board.setEditTerrain(this.rightTab === 'decors');
+  }
+
+  terrainPanel(g: GameState): string {
+    const t = g.terrain?.find(x => x.id === this.board.selTerrain);
+    const kinds = Object.keys(TERRAIN) as TerrainKind[];
+    return `<div class="decors">
+      <section><h4>Champ de bataille</h4>
+        <div class="row"><button class="sm" data-gen="nomansland">No Man’s Land</button><button class="sm" data-gen="tranchees">Lignes de tranchées</button>
+        <button class="sm ghost" data-gen="vide">Tout retirer</button></div>
+        <p class="small">Génère des décors au hasard (remplace ceux posés). ${g.terrain?.length ?? 0} décor(s) sur la table.</p></section>
+      <section><h4>Ajouter</h4><div class="palette">${kinds.map(k => `<button class="sm" data-tadd="${k}" title="${esc(TERRAIN[k].help)}">${esc(TERRAIN[k].label)}</button>`).join('')}</div>
+        <p class="small">Le décor apparaît au centre. Glisse-le pour le placer ; <b>R</b> / Maj+R le tourne ; <b>Suppr</b> l’enlève.</p></section>
+      ${t ? `<section class="tsel"><h4>${esc(TERRAIN[t.kind].label)}</h4><p class="small">${esc(TERRAIN[t.kind].help)}</p>
+        <div class="row"><button class="sm" data-trot="-15">↺ 15°</button><button class="sm" data-trot="15">↻ 15°</button><button class="sm" data-trot="90">90°</button>
+        <button class="sm ghost" data-tdel>Supprimer</button></div>
+        <label>Largeur <input type="range" data-tsize="w" min="1" max="14" step="0.5" value="${t.w}"> ${fmtIn(t.w)}</label>
+        <label>Profondeur <input type="range" data-tsize="d" min="0.5" max="12" step="0.5" value="${t.d}"> ${fmtIn(t.d)}</label></section>`
+        : '<p class="small">Clique un décor sur la table pour le modifier.</p>'}
+      <section><h4>Règles appliquées</h4><ul class="small">
+        <li><b>Ligne de vue</b> : vérifiée à chaque tir et charge (au moins une partie de la cible visible).</li>
+        <li><b>COUVERT</b> : cible au contact d’un décor d’au moins ½” qui masque une partie d’elle : −1 DÉ (case cochée d’office).</li>
+        <li><b>Difficile</b> : chaque pouce compte double. <b>Dangereux</b> : jet risqué (échec : blessure, fin d’activation). <b>Infranchissable</b> : interdit.</li>
+        <li><b>Murs de plus de 1”</b> : escalade, jet risqué, la hauteur compte deux fois.</li>
+        <li>Sélectionne une figurine puis survole un ennemi : ligne de vue et couvert affichés.</li></ul></section>
+    </div>`;
+  }
+
+  addTerrain(kind: TerrainKind) {
+    const d = TERRAIN[kind];
+    const t: TerrainPiece = { id: 't' + uid(), kind, x: TABLE_SIZE / 2, z: TABLE_SIZE / 2, rot: 0, w: d.w, d: d.d };
+    store.commit(g => { (g.terrain ??= []).push(t); }, `Décor ajouté : ${d.label}.`);
+    this.board.selectTerrain(t.id);
+    this.renderRight(store.g!);
+  }
+  rotateTerrain(deg: number) {
+    const id = this.board.selTerrain; if (!id) return;
+    store.commit(g => { const t = g.terrain?.find(q => q.id === id); if (t) t.rot += (deg * Math.PI) / 180; });
+  }
+  deleteTerrain() {
+    const id = this.board.selTerrain; if (!id) return;
+    store.commit(g => { g.terrain = (g.terrain ?? []).filter(q => q.id !== id); }, 'Décor retiré.');
+    this.board.selectTerrain(null);
+    this.renderRight(store.g!);
   }
 
   engagementInfo(g: GameState, m: MiniState): string {
@@ -161,28 +215,68 @@ export class App {
     const m = g.minis.find(q => q.uid === uid)!;
     const name = profileOf(g, m).name;
     const a = g.activation;
-    if (armed && a?.uid === uid && a.pending) {
-      const err = checkMoveEnd(g, a, m, x, z);
-      if (err) { this.toast(err); store.emit(); return; }
-      const { kind, target } = a.pending;
-      let extra = '';
-      if (kind === 'charge' && target) {
-        const t = g.minis.find(q => q.uid === target)!;
-        extra = gap(g, m, t, x, z) <= 1 + 1e-6 ? ` : charge réussie, au contact de ${profileOf(g, t).name}` : ' : charge ratée, la cible n’est pas atteinte';
-      }
-      store.commit(gg => {
-        const q = gg.minis.find(v => v.uid === uid)!;
-        q.x = x; q.z = z; q.rot = rot;
-        const aa = gg.activation!;
-        if (!aa.done.includes(kind)) aa.done.push(kind);
-        aa.pending = undefined;
-      }, `${name} : ${MOVE_LABEL[kind]} de ${fmtIn(dist)}${extra}.`);
-      return;
-    }
+    if (armed && a?.uid === uid && a.pending) { void this.performMove(uid, x, z, rot); return; }
     store.commit(gg => {
       const q = gg.minis.find(v => v.uid === uid)!;
       q.x = x; q.z = z; q.rot = rot;
     }, dist > 0.05 ? `${name} est placée librement (${fmtIn(dist)}).` : undefined);
+  }
+
+  /** Termine le mouvement déclaré : terrain difficile, escalade, terrain dangereux, fin de charge. Renvoie false si refusé ou raté. */
+  async performMove(uid: string, x: number, z: number, rot?: number): Promise<boolean> {
+    const g = store.g!; const a = g.activation; const m = g.minis.find(q => q.uid === uid)!;
+    if (!a || a.uid !== uid || !a.pending) return false;
+    const p = profileOf(g, m), name = p.name, dist = Math.hypot(x - m.x, z - m.z);
+    const refuse = (msg: string) => { this.toast(msg); store.emit(); return false; };
+    const err = checkMoveEnd(g, a, m, x, z);
+    if (err) return refuse(err);
+    const fly = (p.keywords ?? []).some(k => /^VOL\b/.test(k));
+    const info: PathInfo = fly ? { cost: dist } : pathInfo(g, m.x, m.z, x, z, baseRadius(p));
+    if (info.impassable) return refuse(`${TERRAIN[info.impassable.kind].label} : TERRAIN INFRANCHISSABLE, contourne-le.`);
+    const { kind, target, max } = a.pending;
+    if (info.cost > max + 0.05) return refuse(`Ce trajet compte ${fmtIn(info.cost)} (terrain difficile ou escalade) pour ${fmtIn(max)} autorisés.`);
+    const notes: string[] = [];
+    if (info.cost > dist + 0.05) notes.push(`compte ${fmtIn(info.cost)}`);
+    if (fly) notes.push('VOL : ignore le terrain');
+    const th = this.theme(m.side);
+    if (info.climb) {
+      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
+      await this.dice.roll([diceGroup(r, `${name} escalade : jet risqué`, th)]);
+      if (!ok) {
+        store.commit(gg => { const aa = gg.activation!; if (!aa.done.includes(kind)) aa.done.push(kind); aa.pending = undefined; },
+          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} tente d’escalader (${TERRAIN[info.climb.kind].label.toLowerCase()}) : ${diceText(r)} → échec, elle ne bouge pas.` });
+        this.endActivation('escalade ratée');
+        this.toast(`Escalade ratée (${r.total}) : fin d’activation.`);
+        return false;
+      }
+      notes.push(`escalade réussie (${r.total})`);
+    }
+    let hurt: AttackResult | null = null;
+    if (info.dangerous) {
+      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
+      await this.dice.roll([diceGroup(r, `${name} traverse ${TERRAIN[info.dangerous.kind].label.toLowerCase()} : jet risqué`, th)]);
+      if (ok) notes.push(`terrain dangereux franchi (${r.total})`);
+      else {
+        hurt = plainInjury(g, m, 'terrain dangereux');
+        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${TERRAIN[info.dangerous.kind].label}`, th)]);
+        notes.push(`terrain dangereux : échec (${r.total}). ${hurt.lines[0]}`);
+      }
+    }
+    if (kind === 'charge' && target) {
+      const t = g.minis.find(q => q.uid === target)!;
+      notes.push(gap(g, m, t, x, z) <= 1 + 1e-6 ? `charge réussie, au contact de ${profileOf(g, t).name}` : 'charge ratée, la cible n’est pas atteinte');
+    }
+    store.commit(gg => {
+      const q = gg.minis.find(v => v.uid === uid)!;
+      if (rot == null) rot = Math.atan2(x - q.x, z - q.z);
+      q.x = x; q.z = z; q.rot = rot;
+      const aa = gg.activation!;
+      if (!aa.done.includes(kind)) aa.done.push(kind);
+      aa.pending = undefined;
+      if (hurt) { applyInjury(gg, q, hurt, 0, 0); q.activated = true; gg.activation = null; }
+    }, { t: Date.now(), turn: g.turn, kind: hurt ? 'jet' : undefined, text: `${name} : ${MOVE_LABEL[kind]} de ${fmtIn(dist)}${notes.length ? ' : ' + notes.join(' ; ') : ''}.${hurt ? ' Fin d’activation.' : ''}` });
+    if (hurt) this.toast(`Terrain dangereux : ${injuryLabel(hurt.injuryTotal!)}, fin d’activation.`);
+    return !hurt;
   }
 
   // --------------------------------------------------------------- activation
@@ -246,7 +340,8 @@ export class App {
         ${btn('repli', 'Repli', `${fmtIn(mv)}, finir à plus de 1”`)}
       </div>
       <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois.</p>`}
-      ${active ? `<div class="row">${done ? `<span class="small">Fait : ${esc(done)}</span>` : ''}<button class="sm primary" data-act="end">Fin d’activation</button></div>` : ''}
+      ${active ? `<div class="row">${done ? `<span class="small">Fait : ${esc(done)}</span>` : ''}<button class="sm primary" data-act="end">Fin d’activation</button></div>
+        ${g.sides[1 - m.side].control === 'automa' ? '<p class="small">L’IA joue dès que tu termines l’activation.</p>' : ''}` : ''}
     </section>`;
     return {
       actions,
@@ -256,7 +351,7 @@ export class App {
   }
 
   /** Démarre l'activation de la figurine si besoin (termine celle en cours). */
-  startActivation(uid: string): boolean {
+  async startActivation(uid: string): Promise<boolean> {
     const g = store.g!;
     if (g.phase !== 'activation') return true;
     if (g.activation?.uid === uid) return true;
@@ -270,7 +365,24 @@ export class App {
       const q = gg.minis.find(x => x.uid === uid)!;
       q.down = false;
       gg.activation = { uid, done: [], halfMove: stood };
+      gg.lastSide = q.side;
     }, { t: Date.now(), turn: g.turn, kind: 'tour', text: `${prev ? `Fin d’activation de ${prevName}. ` : ''}Activation de ${profileOf(g, m).name}${stood ? ' : elle se relève (Mouvement réduit de moitié)' : ''}.` });
+    // Activée dans un TERRAIN DANGEREUX : jet risqué.
+    const dz = dangerousAt(store.g!, m.x, m.z);
+    if (dz && !(profileOf(g, m).keywords ?? []).some(k => /^VOL\b/.test(k))) {
+      const name = profileOf(g, m).name, th = this.theme(m.side);
+      const r = rollDice(2, 0);
+      await this.dice.roll([diceGroup(r, `${name} est dans ${TERRAIN[dz.kind].label.toLowerCase()} : jet risqué`, th)]);
+      if (outcomeOf(r.total) === 'echec') {
+        const hurt = plainInjury(store.g!, m, 'terrain dangereux');
+        await this.dice.roll([diceGroup(hurt.injury!, `Blessure : ${TERRAIN[dz.kind].label}`, th)]);
+        store.commit(gg => { const q = gg.minis.find(x => x.uid === uid)!; applyInjury(gg, q, hurt, 0, 0); q.activated = true; gg.activation = null; },
+          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} commence son activation dans un TERRAIN DANGEREUX : ${diceText(r)} → échec. ${hurt.lines[0]}. Fin d’activation.` });
+        this.toast('Terrain dangereux : échec, fin d’activation.');
+        return false;
+      }
+      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} commence son activation dans un TERRAIN DANGEREUX : ${diceText(r)} → réussite.` });
+    }
     return true;
   }
 
@@ -282,7 +394,7 @@ export class App {
   }
 
   async declareAction(uid: string, kind: string) {
-    if (!this.startActivation(uid)) return;
+    if (!(await this.startActivation(uid))) return;
     const g = store.g!, a = g.activation!, m = g.minis.find(x => x.uid === uid)!, p = profileOf(g, m);
     if (kind === 'end') { this.endActivation(); return; }
     if (kind === 'cancel-move') {
@@ -318,6 +430,7 @@ export class App {
     if (tgt.side === att.side) { this.toast('La cible d’une charge doit être une figurine ennemie.'); return; }
     const d = gap(g, att, tgt);
     if (d > 12) { this.toast(`Cible à ${fmtIn(d)} : une charge vise un ennemi à 12” ou moins.`); return; }
+    if (!sight(g, att, tgt).visible) { this.toast('Cible hors de vue : une charge vise un ennemi en ligne de vue.'); return; }
     const heavy = p.weapons.some(w => hasKw(w, 'LOURD')) && !(p.keywords ?? []).includes('FORT');
     let bonus = 0;
     if (!heavy) { bonus = d6(); await this.dice.roll([{ values: [bonus], label: `Bonus de charge de ${p.name}`, theme: this.theme(att.side) }]); }
@@ -327,11 +440,11 @@ export class App {
     this.toast(max + 1 >= d ? `Charge : ${fmtIn(max)}. Fais glisser la figurine jusqu’au contact.` : `Charge : ${fmtIn(max)}, la cible est à ${fmtIn(d)} : la charge échouera, avance au plus près.`);
   }
 
-  attackClicked(uid: string, weapon: number) {
+  async attackClicked(uid: string, weapon: number) {
     const g = store.g!; const m = g.minis.find(x => x.uid === uid)!;
     const w = profileOf(g, m).weapons[weapon];
     if (g.phase === 'activation') {
-      if (!this.startActivation(uid)) return;
+      if (!(await this.startActivation(uid))) return;
       const st = actionState(store.g!, store.g!.activation!, w.kind === 'cac' ? 'combat' : 'tir', weapon);
       if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
     }
@@ -371,12 +484,14 @@ export class App {
     if (w.kind !== 'cac' && w.range && d > w.range) warn.push(`Hors de portée (${fmtIn(d)} pour ${w.range}”).`);
     if (w.kind !== 'cac' && g.minis.some(o => o.side !== att.side && !o.ooa && edgeDist(g, att, o) <= 1) && !(w.keywords ?? []).some(k => /PISTOLET/.test(k))) warn.push('Le tireur est à 1” d’un ennemi.');
     const long = w.kind !== 'cac' && !!w.range && d > w.range / 2;
+    const s = sight(g, att, tgt);
+    if (w.kind !== 'cac' && !s.visible) warn.push('Pas de ligne de vue : la cible est entièrement cachée par le décor.');
     this.modal(`
       <h2>${w.kind === 'cac' ? 'Corps à corps' : 'Tir'} : ${esc(profileOf(g, att).name)} → ${esc(pt.name)}</h2>
       <p class="small">${esc(w.name)} · distance ${fmtIn(d)}${w.range ? ` · portée ${w.range}” (courte ≤ ${w.range / 2}”)` : ''} · armure de la cible −${pt.armour}</p>
       ${warn.map(x => `<p class="warn">${esc(x)}</p>`).join('')}
       <form id="atk" class="atk">
-        <label><input type="checkbox" name="cover"> Cible à couvert (−1 DÉ)</label>
+        <label><input type="checkbox" name="cover" ${s.cover ? 'checked' : ''}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(TERRAIN[s.coverBy!.kind].label.toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
         ${w.kind !== 'cac' ? `<label><input type="checkbox" name="longRange" ${long ? 'checked' : ''}> Portée longue (−1 DÉ)</label>
         <label><input type="checkbox" name="height"> Tireur 3” ou plus au-dessus (+1 DÉ)</label>` :
         `<label><input type="checkbox" name="height"> Charge plongeante réussie (+1 DÉ)</label>
@@ -397,11 +512,25 @@ export class App {
         spendBlood: Math.min(tgt.blood, +(f.get('spendBlood') ?? 0)), spendBlessing: Math.min(tgt.blessing, +(f.get('spendBlessing') ?? 0)),
         massacre: f.has('massacre'),
       };
-      if (o.massacre) o.spendBlood = Math.max(0, o.spendBlood - (tgt.down ? 3 : 6));
-      const r = resolveAttack(g, att, w, tgt, o);
-      const spentBlood = o.massacre ? (tgt.down ? 3 : 6) + o.spendBlood : o.spendBlood;
-      const title = `${profileOf(g, att).name} ${w.kind === 'cac' ? 'attaque' : 'tire sur'} ${pt.name} (${w.name})`;
       this.closeModal();
+      const { r, title, reload } = await this.executeAttack(att.uid, weaponIdx, tgt.uid, o, inAct);
+      this.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
+        <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
+        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.${reload ? ' RECHARGEMENT : l’activation est terminée.' : ''}</p>
+        <div class="row"><button class="primary" data-close>OK</button>${inAct ? '' : `<button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button>`}</div>`);
+    });
+  }
+
+  /** Lance une attaque (dés 3D), applique le résultat et met à jour l'activation. */
+  async executeAttack(attUid: string, weaponIdx: number, tgtUid: string, o: AttackOptions, inAct: boolean) {
+    const g = store.g!;
+    const att = g.minis.find(m => m.uid === attUid)!, tgt = g.minis.find(m => m.uid === tgtUid)!;
+    const w = profileOf(g, att).weapons[weaponIdx], pt = profileOf(g, tgt);
+    if (o.massacre) o.spendBlood = Math.max(0, o.spendBlood - (tgt.down ? 3 : 6));
+    const r = resolveAttack(g, att, w, tgt, o);
+    const spentBlood = o.massacre ? (tgt.down ? 3 : 6) + o.spendBlood : o.spendBlood;
+    const title = `${profileOf(g, att).name} ${w.kind === 'cac' ? 'attaque' : 'tire sur'} ${pt.name} (${w.name})`;
+    {
       const th = this.theme(att.side);
       await this.dice.roll([...(r.hit ? [diceGroup(r.hit, `${title} : jet de résolution`, th)] : []),
         ...(r.injury ? [diceGroup(r.injury, `Jet de blessure contre ${pt.name}${r.massacre ? ' (massacre)' : ''}`, th)] : [])]);
@@ -418,11 +547,8 @@ export class App {
           if (reload) { const q = gg.minis.find(x => x.uid === att.uid); if (q) q.activated = true; gg.activation = null; }
         }
       }, { t: Date.now(), turn: g.turn, kind: 'combat', text: `${title}\n${r.lines.join('\n')}${reload ? '\nRECHARGEMENT : fin d’activation.' : ''}` });
-      this.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
-        <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
-        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.${reload ? ' RECHARGEMENT : l’activation est terminée.' : ''}</p>
-        <div class="row"><button class="primary" data-close>OK</button>${inAct ? '' : `<button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button>`}</div>`);
-    });
+      return { r, title, reload };
+    }
   }
 
   // -------------------------------------------------------------------- automa
@@ -439,7 +565,17 @@ export class App {
     const sc = SCENARIOS.find(s => s.id === g.scenarioId);
     const sel = g.minis.find(m => m.uid === this.board.selected && g.sides[m.side].control === 'automa');
     if (sel && !this.automa.prof) this.automa.prof = guessProfile(profileOf(g, sel).weapons);
+    const pr = aiPrefs();
+    const ns = nextSide(g);
     return `<div class="automa">
+      <section class="ai-box"><h4>IA</h4>
+        <label><input type="checkbox" id="aiAuto" ${pr.auto ? 'checked' : ''}> L’IA joue toute seule les figurines de l’automa</label>
+        <label>Vitesse <select id="aiDelay">${[[900, 'lente'], [500, 'normale'], [200, 'rapide']].map(([v, l]) => `<option value="${v}" ${pr.delay === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <p class="small">${g.phase !== 'activation' ? 'Elle joue pendant la phase d’Activation.' : ns == null ? (g.activation ? 'Activation en cours : clique « Fin d’activation » pour lui passer la main.' : 'Toutes les figurines ont été activées.') : ns === this.ai.aiSide(g) ? 'À elle de jouer.' : 'À toi de jouer : active une figurine, puis « Fin d’activation ».'}</p>
+        <div class="row"><button class="sm" id="aiStep" ${this.ai.ready(g) ? '' : 'disabled'}>Faire jouer une activation</button></div>
+        <p class="small">Elle suit les arbres ci-dessous (profil Assaut, Tir ou Hybride selon ses armes), avec la ligne de vue, le couvert et le terrain.</p>
+      </section>
+      <details><summary>Arbres de décision (jeu à la main)</summary>
       ${sc?.automaTarget ? `<p class="callout"><b>L’automa vise :</b> ${esc(sc.automaTarget)}</p>` : ''}
       <h4>1 · Qui s’active ?</h4>${tree(AUTOMA.ACTIVATION, this.automa.actPath, 'act')}
       <h4>2 · Que fait-elle ? ${sel ? `<span class="small">(${esc(profileOf(g, sel).name)})</span>` : ''}</h4>
@@ -447,6 +583,7 @@ export class App {
       <ul class="small"><li>Une capacité utile maintenant ? Elle l’utilise d’abord.</li><li>À terre ? Elle se relève (moitié du Mouvement), puis suit l’arbre.</li></ul>
       ${this.automa.prof ? tree(AUTOMA.PROFILS[this.automa.prof].arbre, this.automa.profPath, 'prof') : '<p class="small">Choisis le profil de la figurine activée.</p>'}
       <p class="small">Un doute : l’option la pire pour toi. Aucune n’est pire : un dé.</p>
+      </details>
     </div>`;
   }
 
@@ -462,7 +599,7 @@ export class App {
       await this.dice.roll(throws);
       who = a > b ? 0 : 1; txt = `égalité, départage ${a} contre ${b}`;
     }
-    store.commit(gg => { gg.initiative = who; gg.phase = 'activation'; }, { t: Date.now(), turn: g.turn, kind: 'tour', text: `Initiative : ${g.sides[who].warband.name} (${txt}).` });
+    store.commit(gg => { gg.initiative = who; gg.phase = 'activation'; gg.lastSide = null; }, { t: Date.now(), turn: g.turn, kind: 'tour', text: `Initiative : ${g.sides[who].warband.name} (${txt}).` });
   }
 
   async endTurn() {
@@ -491,7 +628,7 @@ export class App {
       gg.sides[0].shaken = shaken[0]; gg.sides[1].shaken = shaken[1];
       gg.activation = null;
       gg.minis.forEach(m => { m.activated = false; });
-      gg.turn++; gg.phase = 'initiative'; gg.initiative = null;
+      gg.turn++; gg.phase = 'initiative'; gg.initiative = null; gg.lastSide = null;
     }, { t: Date.now(), turn: g.turn, kind: 'tour', text: [`Fin du tour ${g.turn}.`, ...lines].join('\n') });
     this.automa.actPath = []; this.automa.profPath = []; this.automa.prof = null;
     this.modal(`<h2>Fin du tour ${g.turn}</h2>${lines.length ? lines.map(l => `<p class="roll">${esc(l)}</p>`).join('') : '<p>Aucun test de Moral.</p>'}
@@ -515,6 +652,7 @@ export class App {
             <label>Ta bande <select name="a">${bands.map((w, i) => opt(w, i === 0)).join('')}</select></label>
             <label>Bande adverse <select name="b">${bands.map((w, i) => opt(w, i === 1)).join('')}</select></label>
             <label>Adversaire joué par <select name="control"><option value="adversaire">un autre joueur (même écran)</option><option value="automa">l’automa (Le Front sans joueur)</option></select></label>
+            <label>Décors <select name="decors"><option value="nomansland">No Man’s Land (ruines, cratères, barbelés)</option><option value="tranchees">Lignes de tranchées</option><option value="vide">Table vide</option></select></label>
             <label>Scénario <select name="scenario">${SCENARIOS.map(s => `<option value="${s.id}">${s.num !== '—' ? s.num + ' · ' : ''}${esc(s.name)}${s.page ? ` (p. ${s.page})` : ''}</option>`).join('')}</select></label>
             <button class="primary" type="submit">Commencer</button>
           </form>
@@ -535,6 +673,8 @@ export class App {
       const f = new FormData(e.target as HTMLFormElement);
       const a = bands.find(w => w.id === f.get('a'))!, b = bands.find(w => w.id === f.get('b'))!;
       const g = newGame(a, b, String(f.get('scenario')), f.get('control') as Control);
+      const dec = String(f.get('decors'));
+      if (dec !== 'vide') g.terrain = generateBattlefield(dec as 'nomansland', SCENARIOS.find(x => x.id === g.scenarioId)?.deploy ?? 6, g.objectives);
       if (a.id === b.id) g.sides[1].warband = { ...g.sides[1].warband, id: g.sides[1].warband.id + '-2', color: '#4a5b78' };
       this.board.viewFrom(0);
       this.open(g);
@@ -542,7 +682,9 @@ export class App {
     $('#testGame')?.addEventListener('click', () => {
       const [a, b] = TEST_WARBANDS;
       this.board.viewFrom(0);
-      this.open(newGame(a, b, 's1', 'automa'));
+      const g = newGame(a, b, 's1', 'automa');
+      g.terrain = generateBattlefield('nomansland', SCENARIOS.find(x => x.id === 's1')?.deploy ?? 6, g.objectives);
+      this.open(g);
     });
     $('#importGame').addEventListener('change', async e => {
       const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return;
@@ -580,7 +722,8 @@ export class App {
   }
   closeModal() { $('#modal').hidden = true; }
 
-  toast(t: string) {
+  toast(t: string, force = false) {
+    if (this.aiBusy && !force) return;
     const el = $('#toast'); el.textContent = t; el.hidden = false;
     clearTimeout((el as any)._t); (el as any)._t = setTimeout(() => (el.hidden = true), 2500);
   }
@@ -614,6 +757,13 @@ export class App {
     });
     $('#rightBody').addEventListener('mouseleave', () => this.board.showRanges(null, []));
     $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); });
+    $('#rightBody').addEventListener('change', e => {
+      const t = e.target as HTMLInputElement;
+      if (t.id === 'aiDelay') { setAiPrefs({ delay: +t.value }); return; }
+      const k = t.dataset.tsize as 'w' | 'd' | undefined; const id = this.board.selTerrain;
+      if (!k || !id) return;
+      store.commit(g => { const q = g.terrain?.find(x => x.id === id); if (q) { q[k] = +t.value; if (TERRAIN[q.kind].round) { q.w = q.d = +t.value; } } });
+    });
     $('#rightBody').addEventListener('change', async e => {
       const inp = e.target as HTMLInputElement;
       if (!inp.matches('[data-model]') || !inp.files?.[0] || !store.g) return;
@@ -641,6 +791,10 @@ export class App {
         else this.select(null);
       }
       if (k === 'm') { this.board.setTool(this.board.tool === 'measure' ? 'select' : 'measure'); this.setToolButtons(); }
+      if (this.board.editTerrain && this.board.selTerrain) {
+        if (k === 'r' || k === 'e') { this.rotateTerrain(e.shiftKey ? -15 : 15); return; }
+        if (k === 'delete' || k === 'backspace') { this.deleteTerrain(); return; }
+      }
       if (k === 'r' || k === 'e') this.board.rotateSelected(e.shiftKey ? -45 : 45);
       if (k === 'g') this.board.setGrid(!this.board.showGrid);
       if (k === 'f' && this.board.selected) this.board.focusOn(this.board.selected);
@@ -694,6 +848,20 @@ export class App {
     if (d('#btnClearObj')) { if (g.objectives.length && confirm('Retirer tous les objectifs ?')) store.commit(gg => { gg.objectives = []; }, 'Objectifs retirés.'); return; }
     if (d('#btnScreenshot')) { const a = document.createElement('a'); a.href = this.board.screenshot(); a.download = 'trench-croisade.png'; a.click(); return; }
     if ((el = d('[data-again]'))) { const [u, w] = el.dataset.again!.split(','); this.closeModal(); this.select(u); this.startAttack(+w, true); return; }
+    if ((el = d('[data-gen]'))) {
+      const kind = el.dataset.gen!;
+      if (g.terrain?.length && !confirm('Remplacer les décors posés ?')) return;
+      const sc = SCENARIOS.find(x => x.id === g.scenarioId);
+      store.commit(gg => { gg.terrain = kind === 'vide' ? [] : generateBattlefield(kind as 'nomansland', sc?.deploy ?? 6, gg.objectives); },
+        kind === 'vide' ? 'Décors retirés.' : `Champ de bataille généré : ${kind === 'tranchees' ? 'lignes de tranchées' : 'No Man’s Land'}.`);
+      this.board.selectTerrain(null); this.renderRight(store.g!);
+      return;
+    }
+    if ((el = d('[data-tadd]'))) { this.addTerrain(el.dataset.tadd as TerrainKind); return; }
+    if ((el = d('[data-trot]'))) { this.rotateTerrain(+el.dataset.trot!); return; }
+    if (d('[data-tdel]')) { this.deleteTerrain(); return; }
+    if ((el = d('#aiAuto'))) { setAiPrefs({ auto: (el as HTMLInputElement).checked }); return; }
+    if (d('#aiStep')) { void this.ai.playOne(); return; }
     if ((el = d('#pDice'))) { setDicePrefs({ enabled: (el as HTMLInputElement).checked }); return; }
     if ((el = d('#pSound'))) { setDicePrefs({ sound: (el as HTMLInputElement).checked }); return; }
 
@@ -720,8 +888,9 @@ export class App {
       if ((el = d('[data-ability]'))) {
         const a = p.abilities![+el.dataset.ability!];
         const isAction = g.phase === 'activation' && a.type === 'action';
+        void (async () => {
         if (isAction) {
-          if (!this.startActivation(sel!)) return;
+          if (!(await this.startActivation(sel!))) return;
           const st = actionState(store.g!, store.g!.activation!, `cap:${a.name}`);
           if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
         }
@@ -731,6 +900,7 @@ export class App {
         },
           { t: Date.now(), turn: g.turn, kind: 'capacite', text: `${p.name} utilise « ${a.name} » : ${a.text}` });
         this.toast(`${p.name} utilise « ${a.name} ».`);
+        })();
         return;
       }
       if (d('[data-run]')) {
@@ -834,6 +1004,7 @@ const LAYOUT = `
       <button id="btnInit" class="sm">Initiative</button>
       <button id="btnEndTurn" class="sm primary">Fin du tour</button>
       <span id="active" class="small"></span>
+      <span id="aiStatus" class="small ai-status" hidden></span>
     </div>
     <div class="tools">
       <button data-tool="select" class="sm on" title="Sélection et déplacement">✋</button>
@@ -862,6 +1033,7 @@ const LAYOUT = `
       <button class="rtab" data-tab="carte">Carte</button>
       <button class="rtab" data-tab="des">Dés</button>
       <button class="rtab" data-tab="journal">Journal</button>
+      <button class="rtab" data-tab="decors">Décors</button>
       <button class="rtab" data-tab="automa">Automa</button>
     </nav>
     <div id="rightBody"></div>

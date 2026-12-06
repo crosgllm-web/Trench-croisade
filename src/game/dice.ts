@@ -131,3 +131,15 @@ export function applyInjury(g: GameState, tgt: MiniState, r: AttackResult, spent
 
 export const fmt = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 export const diceText = (r: Roll) => r.dice.map((v, i) => (r.keep.includes(i) ? `[${v}]` : `${v}`)).join(' ') + ` = ${r.total}`;
+
+/** Jet de blessure sans arme (terrain dangereux, chute…) : 2d6 moins l'ARMURE. */
+export function plainInjury(g: GameState, tgt: MiniState, why: string): AttackResult {
+  const arm = Math.min(3, profileOf(g, tgt).armour);
+  const inj = rollDice(2, 0);
+  const total = inj.total - arm;
+  return {
+    lines: [`Jet de blessure (${why}) : ${diceText(inj)}${arm ? ` − ${arm} (armure)` : ''} = ${total} → ${injuryLabel(total)}`],
+    outcome: 'reussite', injury: inj, injuryTotal: total, extraBlood: 0,
+    effect: total >= 9 ? 'hdc' : total >= 7 ? 'terre' : total >= 2 ? 'sang' : 'rien',
+  };
+}

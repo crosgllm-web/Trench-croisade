@@ -187,3 +187,18 @@ details.free summary { cursor: pointer; font-family: var(--cond); font-size: 12.
 .dice-layer.on { pointer-events: auto; cursor: pointer; }
 .dice-caption { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 5; font-family: var(--cond); font-size: 15px; font-weight: 700;
   background: rgba(12,10,8,.82); color: #f1e6cc; border: 1px solid #c9a64a; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+
+/* Décors */
+.decors section { margin-bottom: 14px; }
+.decors .palette { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.decors .palette button { font-size: 12px; padding: 5px 4px; }
+.decors .tsel { border: 1px solid #f2d27a55; border-radius: 6px; padding: 8px; }
+.decors label { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 6px; }
+.decors label input[type=range] { flex: 1; }
+
+/* IA */
+.ai-status { color: #f2d27a; font-weight: 600; animation: aiPulse 1.2s ease-in-out infinite; }
+@keyframes aiPulse { 50% { opacity: .55; } }
+.ai-box { border: 1px solid #f2d27a44; border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+.ai-box label { display: flex; gap: 6px; align-items: center; font-size: 12px; margin: 4px 0; }
+.automa details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }

@@ -1,6 +1,7 @@
 import type { Warband, UnitProfile } from '../data/types';
 import { SCENARIOS } from '../data/rules';
 import type { Activation } from './activation';
+import type { TerrainPiece } from './terrain';
 
 export const TABLE_SIZE = 36; // pouces
 export const MM = 1 / 25.4;   // 1 mm en pouces
@@ -44,6 +45,10 @@ export interface GameState {
   log: LogEntry[];
   /** Figurine en cours d'activation et ACTIONS déjà faites. */
   activation?: Activation | null;
+  /** Décors posés sur la table. */
+  terrain?: TerrainPiece[];
+  /** Camp de la dernière figurine activée (activations alternées). */
+  lastSide?: 0 | 1 | null;
   camera?: { pos: [number, number, number]; target: [number, number, number] };
 }
 

@@ -5,6 +5,8 @@ import type { GameState, MiniState } from '../game/state';
 import { TABLE_SIZE, profileOf, baseRadius } from '../game/state';
 import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
+import { buildTerrain, outline } from './terrain3d';
+import { sight, pathInfo, TERRAIN } from '../game/terrain';
 
 export type Tool = 'select' | 'measure' | 'target';
 export type MoveKind = 'deplacement' | 'course' | 'charge' | 'repli' | 'libre';
@@ -31,6 +33,9 @@ export interface BoardEvents {
   cancelTool(): void;
   /** La figurine peut-elle être déplacée maintenant ? `free` : Maj enfoncée (placement libre). */
   canDrag(uid: string, free: boolean): boolean;
+  /** Mode décors : sélection et déplacement d'un décor. */
+  terrainSelect(id: string | null): void;
+  terrainMoved(id: string, x: number, z: number): void;
 }
 
 const tmpV = new THREE.Vector3();
@@ -48,6 +53,11 @@ export class Board {
   showGrid = false;
   modelKeys = new Set<string>();
   moveMode: MoveMode | null = null;
+  /** Mode « Décors » : on manipule les décors au lieu des figurines. */
+  editTerrain = false;
+  selTerrain: string | null = null;
+  private terrainViews = new Map<string, { grp: THREE.Group; sig: string }>();
+  private terrainGroup = new THREE.Group();
 
   private views = new Map<string, MiniView>();
   private objViews = new Map<string, THREE.Group>();
@@ -58,7 +68,7 @@ export class Board {
   private grid: THREE.GridHelper;
   private overlay = new THREE.Group();        // anneaux de mouvement, lignes de mesure…
   private rangeGroup = new THREE.Group();     // portées d'armes
-  private drag: { uid?: string; obj?: string; sx: number; sz: number; ox: number; oz: number; moved: boolean; max?: number } | null = null;
+  private drag: { uid?: string; obj?: string; ter?: string; sx: number; sz: number; ox: number; oz: number; moved: boolean; max?: number } | null = null;
   private measure: { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; line: THREE.Line; label: CSS2DObject; active: boolean } | null = null;
   private keys = new Set<string>();
   private host: HTMLElement;
@@ -93,7 +103,7 @@ export class Board {
     (this.grid.material as THREE.Material).transparent = true;
     (this.grid.material as THREE.Material).opacity = 0.35;
     this.grid.visible = false;
-    this.scene.add(this.grid, this.deployGroup, this.overlay, this.rangeGroup);
+    this.scene.add(this.grid, this.deployGroup, this.overlay, this.rangeGroup, this.terrainGroup);
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -216,6 +226,7 @@ export class Board {
     for (const [id, v] of this.views) if (!alive.has(id)) { this.scene.remove(v.root); v.label.element.remove(); this.views.delete(id); }
     this.syncObjectives(g);
     this.syncDeploy(g);
+    this.syncTerrain(g);
     if (this.selected && !g.minis.some(m => m.uid === this.selected && !m.ooa)) this.selected = null;
     this.refreshSelectionFx();
   }
@@ -309,6 +320,55 @@ export class Board {
     for (const [id, v] of this.objViews) if (!alive.has(id)) {
       this.scene.remove(v); (v.children[2] as CSS2DObject).element.remove(); this.objViews.delete(id);
     }
+  }
+
+  private syncTerrain(g: GameState) {
+    const alive = new Set<string>();
+    for (const t of g.terrain ?? []) {
+      alive.add(t.id);
+      const sig = `${t.kind}|${t.w}|${t.d}`;
+      let v = this.terrainViews.get(t.id);
+      if (!v || v.sig !== sig) {
+        if (v) this.terrainGroup.remove(v.grp);
+        const grp = new THREE.Group();
+        grp.userData.terrain = t.id;
+        grp.add(buildTerrain(t));
+        v = { grp, sig };
+        this.terrainViews.set(t.id, v);
+        this.terrainGroup.add(grp);
+      }
+      v.grp.position.set(t.x, 0, t.z);
+      v.grp.rotation.y = -t.rot;
+      // Contour de sélection
+      const old = v.grp.getObjectByName('outline'); if (old) v.grp.remove(old);
+      if (this.editTerrain && t.id === this.selTerrain) { const o = outline(t, '#f2d27a'); o.name = 'outline'; v.grp.add(o); }
+      else if (this.editTerrain) { const o = outline(t, '#7d8f6a'); o.name = 'outline'; v.grp.add(o); }
+    }
+    for (const [id, v] of this.terrainViews) if (!alive.has(id)) { this.terrainGroup.remove(v.grp); this.terrainViews.delete(id); }
+  }
+
+  setEditTerrain(on: boolean) {
+    this.editTerrain = on;
+    if (!on) this.selTerrain = null;
+    if (this.g) this.syncTerrain(this.g);
+  }
+  selectTerrain(id: string | null) {
+    this.selTerrain = id;
+    if (this.g) this.syncTerrain(this.g);
+  }
+  private pickTerrain(): string | null {
+    const hit = this.raycaster.intersectObjects([this.terrainGroup], true)[0];
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o && !o.userData.terrain) o = o.parent;
+    if (o) return o.userData.terrain;
+    // Décor bas (barbelés, cratère) : on clique dans son emprise au sol.
+    const p = this.floorPoint(); if (!p || !this.g) return null;
+    const t = (this.g.terrain ?? []).find(t => {
+      const dx = p.x - t.x, dz = p.z - t.z, c = Math.cos(t.rot), s = Math.sin(t.rot);
+      const lx = dx * c + dz * s, lz = -dx * s + dz * c;
+      return Math.abs(lx) <= t.w / 2 && Math.abs(lz) <= t.d / 2;
+    });
+    return t?.id ?? null;
   }
 
   private syncDeploy(g: GameState) {
@@ -424,6 +484,17 @@ export class Board {
       this.startMeasure(p, ra);
       return;
     }
+    if (this.editTerrain) {
+      const id = this.pickTerrain();
+      this.ev.terrainSelect(id);
+      const t = id && this.g.terrain?.find(x => x.id === id);
+      const p = this.floorPoint();
+      if (t && p) {
+        this.controls.enabled = false;
+        this.drag = { ter: t.id, sx: t.x, sz: t.z, ox: p.x - t.x, oz: p.z - t.z, moved: false };
+      }
+      return;
+    }
     const obj = uid ? null : this.pickObjective();
     if (uid || obj) {
       const p = this.floorPoint(); if (!p) return;
@@ -471,6 +542,8 @@ export class Board {
         this.drawMoveGuide(this.drag.uid, x, z);
       } else if (this.drag.obj) {
         this.objViews.get(this.drag.obj)!.position.set(x, 0, z);
+      } else if (this.drag.ter) {
+        this.terrainViews.get(this.drag.ter)?.grp.position.set(x, 0, z);
       }
       return;
     }
@@ -498,6 +571,9 @@ export class Board {
       } else if (d.obj && d.moved) {
         const v = this.objViews.get(d.obj)!;
         this.ev.objectiveMoved(d.obj, v.position.x, v.position.z);
+      } else if (d.ter && d.moved) {
+        const v = this.terrainViews.get(d.ter)!;
+        this.ev.terrainMoved(d.ter, v.grp.position.x, v.grp.position.z);
       }
       return;
     }
@@ -516,9 +592,15 @@ export class Board {
     const mv = armed ? armed.max : m.down ? p.move / 2 : p.move;
     this.overlay.add(circle(m.x, m.z, mv, armed?.kind === 'charge' ? '#e05a4a' : '#e7d48c', armed ? `${armed.label} ${fmtIn(mv)}` : `${fmtIn(mv)} mouvement (placement libre)`, true));
     const d = Math.hypot(x - m.x, z - m.z);
-    const col = d <= mv + 1e-3 ? '#bfe08a' : '#e05a4a';
+    const fly = (p.keywords ?? []).some(k => /^VOL/.test(k));
+    const info = armed && !fly ? pathInfo(g, m.x, m.z, x, z, baseRadius(p)) : null;
+    const cost = info?.cost ?? d;
+    const bad = cost > mv + 1e-3 || !!info?.impassable;
+    const col = bad ? '#e05a4a' : info?.dangerous || info?.climb ? '#e0b44a' : '#bfe08a';
     const ln = line(new THREE.Vector3(m.x, 0.05, m.z), new THREE.Vector3(x, 0.05, z), col);
     this.overlay.add(ln);
+    const notes = [info?.impassable ? 'infranchissable' : '', cost > d + 0.05 ? `compte ${fmtIn(cost)}` : '', info?.climb ? 'escalade : jet risqué' : '', info?.dangerous ? 'terrain dangereux : jet risqué' : ''].filter(Boolean);
+    if (notes.length) this.overlay.add(tag(new THREE.Vector3(x, 3, z), notes.join(' · '), col));
     // Fantôme à la position de départ
     const ghost = new THREE.Mesh(new THREE.CircleGeometry(baseRadius(p), 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.2, depthWrite: false }));
     ghost.rotation.x = -Math.PI / 2; ghost.position.set(m.x, 0.03, m.z);
@@ -569,8 +651,15 @@ export class Board {
     if (!a || !b) return;
     const d = edgeDist(this.g, a, b);
     const pa = new THREE.Vector3(a.x, 0.3, a.z), pb = new THREE.Vector3(b.x, 0.3, b.z);
-    this.hoverLine.add(line(pa, pb, '#9fc2d6'));
-    this.hoverLine.add(tag(pa.clone().add(pb).multiplyScalar(0.5).setY(1), fmtIn(d), '#9fc2d6'));
+    let col = '#9fc2d6', txt = fmtIn(d);
+    if (a.side !== b.side) {
+      const s = sight(this.g, a, b);
+      if (!s.visible) { col = '#e05a4a'; txt += ' · hors de vue'; }
+      else if (s.cover) { col = '#e0b44a'; txt += ` · COUVERT (${TERRAIN[s.coverBy!.kind].label.toLowerCase()})`; }
+      else txt += ' · à découvert';
+    }
+    this.hoverLine.add(line(pa, pb, col));
+    this.hoverLine.add(tag(pa.clone().add(pb).multiplyScalar(0.5).setY(1), txt, col));
     this.scene.add(this.hoverLine);
   }
 
@@ -578,6 +667,22 @@ export class Board {
     this.tool = t;
     if (t !== 'measure') this.clearMeasure();
     this.renderer.domElement.style.cursor = t === 'select' ? '' : 'crosshair';
+  }
+
+  /** Fait glisser une figurine jusqu'à (x, z) (déplacements de l'IA). */
+  animateMini(uid: string, x: number, z: number, ms = 600): Promise<void> {
+    const v = this.views.get(uid), m = this.g?.minis.find(q => q.uid === uid);
+    if (!v || !m) return Promise.resolve();
+    const sx = m.x, sz = m.z, t0 = performance.now();
+    v.root.rotation.y = Math.atan2(x - sx, z - sz);
+    return new Promise(res => {
+      const step = () => {
+        const k = Math.min(1, (performance.now() - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        v.root.position.set(sx + (x - sx) * e, 0.2 * Math.sin(Math.PI * k), sz + (z - sz) * e);
+        if (k < 1) requestAnimationFrame(step); else { v.root.position.y = 0; res(); }
+      };
+      step();
+    });
   }
 
   screenshot(): string { return this.renderer.domElement.toDataURL('image/png'); }

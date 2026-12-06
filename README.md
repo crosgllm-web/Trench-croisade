@@ -46,7 +46,22 @@ Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produ
   d’arme sont pris en compte ; le résultat (Sang, À terre, Hors de combat) est appliqué à la cible.
 - **Tour de jeu** : phases, Initiative calculée (moins de figurines debout, sinon départage), fin de tour avec tests
   de Moral automatiques (CHEF, Graal noir, Secouée, fuite).
-- **Automa** « Le Front sans joueur » : arbres de décision intégrés quand l’adversaire est joué par l’automa.
+- **IA** : quand l’adversaire est joué par l’automa, elle joue toute seule ses figurines, en alternance avec toi
+  (dès que tu cliques « Fin d’activation »). Elle suit les arbres « Le Front sans joueur » : choix de la figurine
+  (combat ou charge, puis tir, puis figurine exposée, puis la plus proche), profil Assaut, Tir ou Hybride deviné
+  d’après ses armes, cibles prioritaires du livre. Elle passe par les mêmes ACTIONS et les mêmes jets que toi
+  (dés 3D, journal, Ctrl+Z) et tient compte de la ligne de vue, du couvert et du terrain pour se placer.
+  Onglet Automa : la couper, régler sa vitesse, lui faire jouer une activation, ou suivre les arbres à la main.
+- **Décors** (onglet Décors) : murs, murets, sacs de sable, barbelés, cratères, décombres, arbres morts, ruines,
+  bâtiments, monuments, tranchées. Un champ de bataille se génère au choix (No Man’s Land ou lignes de tranchées)
+  à la création de la partie ou à tout moment ; chaque décor se place, se tourne (R) et se redimensionne.
+- **Ligne de vue et couvert** (p. 38, 43, 58 à 63) calculés en 3D : rayons des yeux du tireur vers la tête, le corps
+  et les jambes de la cible. Pas de vue : tir et charge signalés ou refusés ; vue partielle avec un décor d’au
+  moins ½” au contact de la cible : COUVERT (−1 DÉ), case cochée d’office. Figurine sélectionnée + survol d’un
+  ennemi : distance, « à découvert », « COUVERT » ou « hors de vue ».
+- **Terrain et mouvement** : TERRAIN DIFFICILE compté double, TERRAIN DANGEREUX (jet risqué ; échec : jet de
+  blessure et fin d’activation, aussi en début d’activation), TERRAIN INFRANCHISSABLE interdit, murs de plus de 1”
+  escaladés (jet risqué, hauteur comptée deux fois). Le coût du trajet s’affiche pendant le glisser.
 - **Scénarios** I à XII vérifiés sur le livre : durée, zones de déploiement, objectifs et marqueurs placés comme sur
   les plans (fosses, obus, reliquaires, ouvrages défensifs…), résumé des points de victoire, objectif de l’automa.
 - Annuler / rétablir (Ctrl+Z / Ctrl+Y), plusieurs parties sauvegardées, export / import de partie en `.json`,
@@ -69,6 +84,7 @@ importe-les depuis le menu : le format et un message prêt à coller dans ton pr
 | Déplacer la caméra | clic droit + glisser, ou ZQSD / WASD / flèches |
 | Zoom | molette |
 | Tourner la figurine | R / Maj+R, ou Alt + molette |
+| Décors (onglet Décors ouvert) | glisser pour placer, R / Maj+R pour tourner, Suppr pour enlever |
 | Règle | M |
 | Marquer activée | Espace |
 | Centrer sur la sélection | F |
@@ -81,17 +97,15 @@ importe-les depuis le menu : le format et un message prêt à coller dans ton pr
 ```
 src/
   data/      types, bandes d’exemple, règles (mots-clés, scénarios, automa)
-  game/      état de partie, sauvegarde, annulation, dés et résolution des attaques
+  game/      état de partie, sauvegarde, annulation, dés, attaques, activation, décors et ligne de vue
   three/     scène 3D (table, caméra, glisser-déposer, mesure) et figurines
-  ui/        interface (listes, cartes, menus, panneaux)
+  ui/        interface (listes, cartes, menus, panneaux) et IA
 ```
 
 ## Feuille de route
 
-1. Décors : éléments posables (murs, barricades, cratères, bâtiments) et tranchées modulaires 36” (tuiles A à K),
-   avec hauteur, couvert et terrain difficile/dangereux.
-2. Ligne de vue calculée en 3D et détection automatique du couvert.
-3. Mise en place des scénarios du livre (zones de déploiement et objectifs exacts).
-4. Phase de campagne (pertes, promotions, progression, trésorerie).
+1. Tranchées modulaires 36” (tuiles A à K) et décors en hauteur (étages, positions surélevées, sauts).
+2. IA : capacités, ACTIONS de scénario sur les objectifs, déploiement automatique.
+3. Phase de campagne (pertes, promotions, progression, trésorerie).
 
 Aide de jeu non officielle. Trench Crusade est une marque de Factory Fortress Inc.
