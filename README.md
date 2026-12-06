@@ -4,6 +4,8 @@ Simulateur de table en 3D pour jouer à **Trench Crusade**, dans l’esprit de T
 table de 36” × 36”, caméra libre, figurines déplaçables librement, règle de mesure, cartes d’unités,
 capacités, résolution des tirs et des combats, journal de partie et **sauvegarde automatique**.
 
+![Capture](docs/capture.png)
+
 Tout tourne dans le navigateur, sans serveur. Les parties sont enregistrées en continu dans le navigateur
 (localStorage) : on ferme l’onglet quand on veut, on retrouve la partie au même endroit en le rouvrant.
 
