@@ -4,6 +4,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import type { UnitProfile } from '../data/types';
 import { MM } from '../game/state';
+import { sculptFigure } from './sculpt';
 
 // ---------------------------------------------------------------------------
 // Figurines procédurales (aucun fichier à télécharger) + modèles importés.
@@ -41,6 +42,11 @@ function put<T extends THREE.Object3D>(parent: THREE.Object3D, o: T): T { parent
 
 /** Fabrique une silhouette selon le « look » du profil. Le personnage regarde vers −Z. */
 export function proceduralFigure(p: UnitProfile, color: string): THREE.Group {
+  if ((p.look as string) !== 'bete') {
+    const s = sculptFigure(p, color);
+    s.scale.setScalar(scaleForBase(p.base));
+    return s;
+  }
   const g = new THREE.Group();
   const coat = mat(color, 0.85);
   const coatDark = mat(new THREE.Color(color).multiplyScalar(0.65), 0.9);
