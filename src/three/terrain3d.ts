@@ -158,10 +158,10 @@ function facade(w: number, h: number, d: number, rnd: Rnd, m: THREE.Material, bw
   return inst.build();
 }
 
-function rubble(rnd: Rnd, w: number, d: number, n: number, mats = [M.stone, M.stoneDark, M.brick], y = (_x: number, _z: number) => 0) {
+function rubble(rnd: Rnd, w: number, d: number, n: number, mats = [M.stone, M.stoneDark, M.brick], y = (_x: number, _z: number) => 0, maxS = 0.55) {
   const lists: THREE.BufferGeometry[][] = mats.map(() => []);
   for (let i = 0; i < n; i++) {
-    const s = 0.12 + rnd() * rnd() * 0.55;
+    const s = 0.1 + rnd() * rnd() * maxS;
     const x = (rnd() - 0.5) * w, z = (rnd() - 0.5) * d;
     lists[Math.floor(rnd() * mats.length)].push(placed(rockGeo(s, rnd), x, y(x, z) + s * 0.3, z, rnd() * 3, rnd() * 3, rnd() * 3));
   }
@@ -305,9 +305,9 @@ export function buildTerrain(t: TerrainPiece): THREE.Group {
       break;
     }
     case 'decombres': {
-      g.add(rubble(rnd, W * 0.9, D * 0.85, 40));
+      // Terrain difficile où l'on peut s'arrêter : des gravats bas et épars, pas de gros bloc.
+      g.add(rubble(rnd, W * 0.9, D * 0.85, 34, undefined, undefined, 0.3));
       g.add(looseBricks(rnd, W * 0.9, D * 0.9, 24));
-      g.add(mesh(rockGeo(0.9, rnd), M.stoneDark, (rnd() - 0.5), 0.05, (rnd() - 0.5)));
       for (let i = 0; i < 4; i++) g.add(plank(rnd, 1.2 + rnd() * 0.8, i % 2 ? M.woodDark : M.woodGrey, (rnd() - 0.5) * W * 0.7, 0.3 + rnd() * 0.2, (rnd() - 0.5) * D * 0.7));
       // Roue de chariot brisée
       const wheel = mesh(new THREE.TorusGeometry(0.45, 0.05, 6, 20, Math.PI * 1.5), M.woodDark, (rnd() - 0.5) * W * 0.5, 0.08, (rnd() - 0.5) * D * 0.5);

@@ -201,6 +201,7 @@ export class Board {
     }
     this.controls.update();
     this.updateLight();
+    if (this.beacon) { const a = this.beacon.getObjectByName('arrow'); if (a) a.position.y = 2 + 0.25 * Math.sin(performance.now() / 180); }
     this.renderer.render(this.scene, this.camera);
     if (this.vp.xray && this.views.size && this.terrainViews.size) this.renderSilhouettes();
     this.labels.render(this.scene, this.camera);
@@ -476,11 +477,33 @@ export class Board {
     this.refreshSelectionFx();
   }
 
+  /** Figurine survolée dans la liste de gauche : mise en évidence sur la table (anneau, nom, balise). */
+  highlight(uid: string | null) {
+    if (uid === this.listHover) return;
+    this.listHover = uid;
+    this.refreshSelectionFx();
+  }
+  private listHover: string | null = null;
+  private beacon: THREE.Group | null = null;
+
   private refreshSelectionFx() {
     for (const [id, v] of this.views) {
-      v.ring.visible = id === this.selected || id === this.hovered;
-      (v.ring.material as THREE.MeshBasicMaterial).color.set(id === this.selected ? '#f2d27a' : '#9fc2d6');
-      v.label.element.classList.toggle('show', id === this.selected || id === this.hovered);
+      const lit = id === this.selected || id === this.hovered || id === this.listHover;
+      v.ring.visible = lit;
+      (v.ring.material as THREE.MeshBasicMaterial).color.set(id === this.listHover && id !== this.selected ? '#7fe0ff' : id === this.selected ? '#f2d27a' : '#9fc2d6');
+      v.label.element.classList.toggle('show', lit);
+    }
+    // Balise lumineuse au-dessus de la figurine survolée dans la liste
+    if (this.beacon) { this.beacon.removeFromParent(); this.beacon = null; }
+    const hv = this.listHover ? this.views.get(this.listHover) : undefined;
+    if (hv && hv.root.visible) {
+      const b = new THREE.Group();
+      const m = new THREE.MeshBasicMaterial({ color: '#7fe0ff', transparent: true, opacity: 0.35, depthWrite: false });
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 8), m); col.position.y = 4.2;
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.7, 16), new THREE.MeshBasicMaterial({ color: '#7fe0ff', transparent: true, opacity: 0.9, depthWrite: false }));
+      arrow.rotation.x = Math.PI; arrow.position.y = 2.0; arrow.name = 'arrow';
+      b.add(col, arrow); b.renderOrder = 9;
+      hv.root.add(b); this.beacon = b;
     }
     this.updateHoverDistance();
   }

@@ -889,8 +889,9 @@ export class App {
     $('#unitList').addEventListener('mouseover', e => {
       const li = (e.target as HTMLElement).closest('li[data-uid]') as HTMLElement | null;
       this.hoverPreview(li?.dataset.uid ?? null, li ?? undefined);
+      this.board.highlight(li?.dataset.uid ?? null);
     });
-    $('#unitList').addEventListener('mouseleave', () => this.hoverPreview(null));
+    $('#unitList').addEventListener('mouseleave', () => { this.hoverPreview(null); this.board.highlight(null); });
     $('#viewport').addEventListener('mouseleave', () => this.hoverPreview(null));
     $<HTMLSelectElement>('#phase').addEventListener('change', e => {
       const v = (e.target as HTMLSelectElement).value as Phase;
