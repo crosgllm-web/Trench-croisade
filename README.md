@@ -9,6 +9,11 @@ capacités, résolution des tirs et des combats, journal de partie et **sauvegar
 Tout tourne dans le navigateur, sans serveur. Les parties sont enregistrées en continu dans le navigateur
 (localStorage) : on ferme l’onglet quand on veut, on retrouve la partie au même endroit en le rouvrant.
 
+## Jouer en ligne
+
+Le site est publié sur **https://crosgllm-web.github.io/Trench-croisade/** (mis à jour à chaque push sur `main`).
+Les parties restent enregistrées dans le navigateur de chaque appareil : exporter (⇩) puis importer pour changer d’appareil.
+
 ## Lancer
 
 ```bash
