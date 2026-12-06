@@ -13,11 +13,20 @@ export function weaponLine(w: Weapon) {
   return `${esc(kind)}${w.hit ? ` · ${fmt(w.hit)} DÉ` : ''}${w.injuryDice ? ` · ${fmt(w.injuryDice)} DÉ BLESS.` : ''}${w.injury ? ` · ${fmt(w.injury)} MOD. BLESS.` : ''}`;
 }
 
+export interface CardOptions {
+  /** Panneau d'ACTIONS affiché en tête de carte. */
+  actions?: string;
+  /** Autorisation de chaque arme (phase d'Activation) ; absent = libre. */
+  weaponGate?: (i: number) => { ok: boolean; why?: string };
+  /** Autorisation des capacités qui coûtent une ACTION. */
+  abilityGate?: (i: number) => { ok: boolean; why?: string };
+}
+
 /**
  * Carte d'unité. `full` ajoute les commandes (marqueurs, attaques, capacités).
  * Les boutons portent des data-attributs gérés par l'application.
  */
-export function unitCard(g: GameState, m: MiniState, full: boolean): string {
+export function unitCard(g: GameState, m: MiniState, full: boolean, o: CardOptions = {}): string {
   const p = profileOf(g, m);
   const side = g.sides[m.side];
   const status = m.ooa ? 'Hors de combat' : m.down ? 'À terre' : m.activated ? 'Activée' : 'Prête';
@@ -38,6 +47,7 @@ export function unitCard(g: GameState, m: MiniState, full: boolean): string {
       <div><span>Armure</span><b>${p.armour ? '−' + p.armour : '0'}</b></div>
       <div><span>Socle</span><b>${p.base} mm</b></div>
     </div>
+    ${full && o.actions ? o.actions : ''}
     ${p.keywords?.length ? `<div class="kws">${p.keywords.map(kw).join(' ')}</div>` : ''}
     <section>
       <h4>Armes</h4>
@@ -45,7 +55,8 @@ export function unitCard(g: GameState, m: MiniState, full: boolean): string {
         <tr data-weapon-hover="${i}">
           <td><b>${esc(w.name)}</b><div class="small">${weaponLine(w)}</div>
             ${w.keywords?.length ? `<div>${w.keywords.map(kw).join(' ')}</div>` : ''}${w.notes ? `<div class="small">${esc(w.notes)}</div>` : ''}</td>
-          ${full && !m.ooa ? `<td class="act"><button class="sm" data-attack="${i}">${w.kind === 'cac' ? 'Combattre' : 'Tirer'}</button></td>` : ''}
+          ${full && !m.ooa ? (() => { const st = o.weaponGate?.(i) ?? { ok: true };
+            return `<td class="act"><button class="sm ${o.weaponGate && st.ok ? 'primary' : ''}" data-attack="${i}" ${st.ok ? '' : 'disabled'} title="${esc(st.why ?? '')}">${w.kind === 'cac' ? 'Combattre' : 'Tirer'}</button></td>`; })() : ''}
         </tr>`).join('') || '<tr><td class="small">Aucune arme</td></tr>'}
       </table>
     </section>
@@ -53,7 +64,8 @@ export function unitCard(g: GameState, m: MiniState, full: boolean): string {
     ${p.abilities?.length ? `<section><h4>Capacités</h4>${p.abilities.map((a, i) => `
       <div class="ability ${a.type === 'unique' && used(a.name) ? 'used' : ''}">
         <div><b>${esc(a.name)}</b> <span class="tag">${esc(a.type ?? 'capacité')}</span>
-        ${full && !m.ooa && a.type !== 'passif' ? `<button class="sm" data-ability="${i}" ${a.type === 'unique' && used(a.name) ? 'disabled' : ''}>Utiliser</button>` : ''}</div>
+        ${full && !m.ooa && a.type !== 'passif' ? (() => { const st = o.abilityGate?.(i) ?? { ok: true }; const off = (a.type === 'unique' && used(a.name)) || !st.ok;
+          return `<button class="sm" data-ability="${i}" ${off ? 'disabled' : ''} title="${esc(st.why ?? '')}">Utiliser</button>`; })() : ''}</div>
         <div class="small">${esc(a.text)}</div>
       </div>`).join('')}</section>` : ''}
     ${full ? `
@@ -70,9 +82,16 @@ export function unitCard(g: GameState, m: MiniState, full: boolean): string {
         <button class="sm" data-rot="-45" title="Tourner (Alt + molette)">⟲</button>
         <button class="sm" data-rot="45" title="Tourner (Alt + molette)">⟳</button>
       </div>
+      <details class="free">
+        <summary>Hors activation (réactions, corrections)</summary>
+        <p class="small">Maj + glisser : placer librement une figurine. Les boutons ci-dessous lancent les dés sans compter d’ACTION.</p>
+        <div class="toggles">
+          ${p.weapons.map((w, i) => `<button class="sm ghost" data-free-attack="${i}">${w.kind === 'cac' ? 'Combat' : 'Tir'} : ${esc(w.name)}</button>`).join('')}
+          <button class="sm ghost" data-run>Jet de course (risqué)</button>
+          <button class="sm ghost" data-charge>Charge : Mouvement + d6</button>
+        </div>
+      </details>
       <div class="toggles">
-        <button class="sm ghost" data-run>Jet de course (risqué)</button>
-        <button class="sm ghost" data-charge>Charge : Mouvement + d6</button>
         <label class="sm ghost filebtn">Modèle 3D…<input type="file" accept=".glb,.gltf,.stl,.obj" data-model hidden></label>
         <button class="sm ghost" data-model-reset title="Revenir à la figurine générée">Modèle par défaut</button>
       </div>

@@ -1,5 +1,6 @@
 import type { Warband, UnitProfile } from '../data/types';
 import { SCENARIOS } from '../data/rules';
+import type { Activation } from './activation';
 
 export const TABLE_SIZE = 36; // pouces
 export const MM = 1 / 25.4;   // 1 mm en pouces
@@ -41,6 +42,8 @@ export interface GameState {
   minis: MiniState[];
   objectives: Objective[];
   log: LogEntry[];
+  /** Figurine en cours d'activation et ACTIONS déjà faites. */
+  activation?: Activation | null;
   camera?: { pos: [number, number, number]; target: [number, number, number] };
 }
 

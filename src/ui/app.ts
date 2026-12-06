@@ -4,10 +4,12 @@ import { store, newGame, profileOf, listSaves, readSave, deleteSave, currentSave
 import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
 import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
-import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, type AttackOptions } from '../game/dice';
+import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, type AttackOptions, type Roll } from '../game/dice';
 import { Board, edgeDist, fmtIn } from '../three/board';
+import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
+import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
 import { putModel, deleteModel, listModelKeys, invalidateModel } from '../three/figures';
-import { unitCard, esc } from './cards';
+import { unitCard, esc, type CardOptions } from './cards';
 import type { Warband } from '../data/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -19,7 +21,9 @@ export class App {
   board: Board;
   listSide: 0 | 1 = 0;
   rightTab: 'carte' | 'des' | 'journal' | 'automa' = 'carte';
-  pending: { attacker: string; weapon: number } | null = null;
+  /** Cible attendue : attaque (weapon ≥ 0) ou charge. `free` : hors activation. */
+  pending: { attacker: string; weapon: number; free?: boolean; charge?: boolean } | null = null;
+  dice: Dice3D;
   automa = { prof: null as AutomaProfile | null, actPath: [] as boolean[], profPath: [] as boolean[] };
 
   constructor() {
@@ -27,11 +31,13 @@ export class App {
     this.board = new Board($('#viewport'), {
       select: uid => this.select(uid),
       hover: uid => this.hoverPreview(uid),
-      moved: (uid, x, z, rot, dist) => this.onMoved(uid, x, z, rot, dist),
+      moved: (uid, x, z, rot, dist, armed) => this.onMoved(uid, x, z, rot, dist, armed),
+      canDrag: (uid, free) => this.canDrag(uid, free),
       objectiveMoved: (id, x, z) => store.commit(g => { const o = g.objectives.find(q => q.id === id); if (o) { o.x = x; o.z = z; } }),
       target: uid => this.onTarget(uid),
       cancelTool: () => this.cancelTarget(),
     });
+    this.dice = new Dice3D($('#viewport'));
     store.subscribe(g => this.render(g));
     this.bind();
     listModelKeys().then(keys => { keys.forEach(k => this.board.modelKeys.add(k)); if (store.g) this.board.sync(store.g); }).catch(() => {});
@@ -53,6 +59,10 @@ export class App {
   // ------------------------------------------------------------------ rendu
   render(g: GameState) {
     this.board.sync(g);
+    const pend = g.activation?.pending;
+    this.board.armMove(pend ? { uid: g.activation!.uid, kind: pend.kind, max: pend.max, label: MOVE_LABEL[pend.kind] } : null);
+    const act = g.activation ? g.minis.find(m => m.uid === g.activation!.uid) : undefined;
+    $('#active').innerHTML = act ? `Activation : <b>${esc(profileOf(g, act).name)}</b>` : '';
     const sc = SCENARIOS.find(s => s.id === g.scenarioId)!;
     $('#gameName').textContent = g.name;
     $('#scenario').textContent = `${sc.num !== '—' ? sc.num + ' · ' : ''}${sc.name}${sc.page ? ` (p. ${sc.page})` : ''}`;
@@ -93,12 +103,17 @@ export class App {
     const body = $('#rightBody');
     if (this.rightTab === 'carte') {
       const m = g.minis.find(x => x.uid === this.board.selected);
-      body.innerHTML = m ? unitCard(g, m, true) + this.engagementInfo(g, m)
+      body.innerHTML = m ? unitCard(g, m, true, this.cardOptions(g, m)) + this.engagementInfo(g, m)
         : `<div class="empty"><p>Clique sur une figurine (ou dans la liste) pour afficher sa carte.</p>${HELP}</div>`;
     } else if (this.rightTab === 'journal') {
       body.innerHTML = `<ol class="log">${g.log.slice().reverse().map(e => `<li class="${e.kind ?? ''}"><span>T${e.turn}</span>${esc(e.text).replace(/\n/g, '<br>')}</li>`).join('')}</ol>`;
     } else if (this.rightTab === 'des') {
-      body.innerHTML = DICE_PANEL;
+      const pr = dicePrefs();
+      body.innerHTML = DICE_PANEL.replace('%PREFS%', `<section><h4>Dés 3D</h4>
+        <label><input type="checkbox" id="pDice" ${pr.enabled ? 'checked' : ''}> Lancer les dés en 3D sur la table</label>
+        <label><input type="checkbox" id="pSound" ${pr.sound ? 'checked' : ''}> Son de roulement</label>
+        <label>Volume <input type="range" id="pVol" min="0" max="1" step="0.05" value="${pr.volume}"></label>
+        <p class="small">Clic sur les dés pour passer l’animation.</p></section>`);
     } else {
       body.innerHTML = this.automaPanel(g);
     }
@@ -141,17 +156,193 @@ export class App {
     }
   }
 
-  onMoved(uid: string, x: number, z: number, rot: number, dist: number) {
-    store.commit(g => {
-      const m = g.minis.find(q => q.uid === uid)!;
-      m.x = x; m.z = z; m.rot = rot;
-    }, dist > 0.05 && store.g ? `${profileOf(store.g, store.g.minis.find(q => q.uid === uid)!).name} se déplace de ${fmtIn(dist)}.` : undefined);
+  onMoved(uid: string, x: number, z: number, rot: number, dist: number, armed: boolean) {
+    const g = store.g; if (!g) return;
+    const m = g.minis.find(q => q.uid === uid)!;
+    const name = profileOf(g, m).name;
+    const a = g.activation;
+    if (armed && a?.uid === uid && a.pending) {
+      const err = checkMoveEnd(g, a, m, x, z);
+      if (err) { this.toast(err); store.emit(); return; }
+      const { kind, target } = a.pending;
+      let extra = '';
+      if (kind === 'charge' && target) {
+        const t = g.minis.find(q => q.uid === target)!;
+        extra = gap(g, m, t, x, z) <= 1 + 1e-6 ? ` : charge réussie, au contact de ${profileOf(g, t).name}` : ' : charge ratée, la cible n’est pas atteinte';
+      }
+      store.commit(gg => {
+        const q = gg.minis.find(v => v.uid === uid)!;
+        q.x = x; q.z = z; q.rot = rot;
+        const aa = gg.activation!;
+        if (!aa.done.includes(kind)) aa.done.push(kind);
+        aa.pending = undefined;
+      }, `${name} : ${MOVE_LABEL[kind]} de ${fmtIn(dist)}${extra}.`);
+      return;
+    }
+    store.commit(gg => {
+      const q = gg.minis.find(v => v.uid === uid)!;
+      q.x = x; q.z = z; q.rot = rot;
+    }, dist > 0.05 ? `${name} est placée librement (${fmtIn(dist)}).` : undefined);
+  }
+
+  // --------------------------------------------------------------- activation
+  /** Déplacement à la souris : libre hors phase d'Activation ou avec Maj, sinon seulement après une ACTION de mouvement. */
+  canDrag(uid: string, free: boolean): boolean {
+    const g = store.g; if (!g) return false;
+    if (free || g.phase !== 'activation') return true;
+    const a = g.activation;
+    if (a?.uid === uid && a.pending) return true;
+    this.toast(a?.uid === uid
+      ? 'Déclare d’abord une ACTION de mouvement sur la carte (Déplacement, Course, Charge ou Repli). Maj + glisser : placement libre.'
+      : 'Choisis une ACTION sur la carte pour activer cette figurine. Maj + glisser : placement libre.');
+    return false;
+  }
+
+  /** Dés aux couleurs de la faction d'une bande. */
+  theme(side: 0 | 1): DiceTheme { return diceThemeFor(store.g?.sides[side].warband.faction ?? ''); }
+  /** Panneau de dés : faction de la figurine sélectionnée, sinon la tienne. */
+  panelTheme(): DiceTheme {
+    const m = store.g?.minis.find(x => x.uid === this.board.selected);
+    return this.theme(m ? m.side : 0);
+  }
+
+  /** Activation (réelle ou à venir) servant à griser les ACTIONS impossibles. */
+  activationFor(g: GameState, m: MiniState): Activation | null {
+    if (g.phase !== 'activation' || m.ooa) return null;
+    if (g.activation?.uid === m.uid) return g.activation;
+    if (m.activated) return null;
+    return { uid: m.uid, done: [], halfMove: m.down };
+  }
+
+  cardOptions(g: GameState, m: MiniState): CardOptions {
+    if (g.phase !== 'activation' || m.ooa) return {};
+    const p = profileOf(g, m);
+    const a = this.activationFor(g, m);
+    const kindOf = (i: number) => (p.weapons[i].kind === 'cac' ? 'combat' : 'tir');
+    if (!a) {
+      const no = { ok: false, why: 'Déjà activée ce tour' };
+      return { actions: `<section class="actions done"><h4>Actions</h4><p class="small">Déjà activée ce tour.</p></section>`, weaponGate: () => no,
+        abilityGate: i => (p.abilities![i].type === 'action' ? no : { ok: true }) };
+    }
+    const active = g.activation?.uid === m.uid;
+    const mv = moveOf(g, m, a);
+    const btn = (k: 'deplacement' | 'course' | 'charge' | 'repli', label: string, hint: string) => {
+      const st = actionState(g, a, k);
+      const did = a.done.includes(k);
+      return `<button class="act ${did ? 'did' : ''}" data-act="${k}" ${st.ok ? '' : 'disabled'} title="${esc(st.why ?? hint)}"><b>${label}</b><small>${esc(did ? 'fait' : st.ok ? hint : st.why ?? '')}</small></button>`;
+    };
+    const prev = g.activation && !active ? g.minis.find(x => x.uid === g.activation!.uid) : undefined;
+    const pend = active ? a.pending : undefined;
+    const done = a.done.map(k => k.startsWith('cap:') ? k.slice(4) : k === 'tir' ? 'Tir' : k === 'combat' ? 'Combat' : MOVE_LABEL[k as 'course']).join(', ');
+    const actions = `<section class="actions ${active ? 'live' : ''}">
+      <h4>${active ? 'Activation en cours' : 'Actions'}${a.halfMove ? ' · <em>relevée : Mouvement réduit de moitié</em>' : ''}</h4>
+      ${!active ? `<p class="small">Choisir une ACTION active cette figurine${prev ? ` (et termine celle de ${esc(profileOf(g, prev).name)})` : ''}.</p>` : ''}
+      ${pend ? `<div class="pend"><b>${MOVE_LABEL[pend.kind]} : fais glisser la figurine (${fmtIn(pend.max)} au plus).</b>
+          <button class="sm ghost" data-act="cancel-move">${pend.kind === 'deplacement' || pend.kind === 'repli' ? 'Annuler' : 'Renoncer au mouvement'}</button></div>` : `
+      <div class="actgrid">
+        ${btn('deplacement', 'Déplacement', `${fmtIn(mv)}`)}
+        ${btn('course', 'Course', `jet risqué, puis ${fmtIn(mv)}`)}
+        ${btn('charge', 'Charge', `${fmtIn(mv)} + d6 (12” max)`)}
+        ${btn('repli', 'Repli', `${fmtIn(mv)}, finir à plus de 1”`)}
+      </div>
+      <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois.</p>`}
+      ${active ? `<div class="row">${done ? `<span class="small">Fait : ${esc(done)}</span>` : ''}<button class="sm primary" data-act="end">Fin d’activation</button></div>` : ''}
+    </section>`;
+    return {
+      actions,
+      weaponGate: i => actionState(g, a, kindOf(i), i),
+      abilityGate: i => (p.abilities![i].type === 'action' ? actionState(g, a, `cap:${p.abilities![i].name}`) : { ok: true }),
+    };
+  }
+
+  /** Démarre l'activation de la figurine si besoin (termine celle en cours). */
+  startActivation(uid: string): boolean {
+    const g = store.g!;
+    if (g.phase !== 'activation') return true;
+    if (g.activation?.uid === uid) return true;
+    const m = g.minis.find(x => x.uid === uid)!;
+    if (m.activated || m.ooa) { this.toast('Cette figurine a déjà été activée ce tour.'); return false; }
+    const prev = g.activation;
+    const prevName = prev ? profileOf(g, g.minis.find(x => x.uid === prev.uid)!).name : '';
+    const stood = m.down;
+    store.commit(gg => {
+      if (prev) { const pm = gg.minis.find(x => x.uid === prev.uid); if (pm) pm.activated = true; }
+      const q = gg.minis.find(x => x.uid === uid)!;
+      q.down = false;
+      gg.activation = { uid, done: [], halfMove: stood };
+    }, { t: Date.now(), turn: g.turn, kind: 'tour', text: `${prev ? `Fin d’activation de ${prevName}. ` : ''}Activation de ${profileOf(g, m).name}${stood ? ' : elle se relève (Mouvement réduit de moitié)' : ''}.` });
+    return true;
+  }
+
+  endActivation(reason?: string) {
+    const g = store.g!; const a = g.activation; if (!a) return;
+    const name = profileOf(g, g.minis.find(x => x.uid === a.uid)!).name;
+    store.commit(gg => { const q = gg.minis.find(x => x.uid === a.uid); if (q) q.activated = true; gg.activation = null; },
+      { t: Date.now(), turn: g.turn, kind: 'tour', text: `Fin d’activation de ${name}${reason ? ` : ${reason}` : ''}.` });
+  }
+
+  async declareAction(uid: string, kind: string) {
+    if (!this.startActivation(uid)) return;
+    const g = store.g!, a = g.activation!, m = g.minis.find(x => x.uid === uid)!, p = profileOf(g, m);
+    if (kind === 'end') { this.endActivation(); return; }
+    if (kind === 'cancel-move') {
+      store.commit(gg => { gg.activation!.pending = undefined; }, `${p.name} renonce à son mouvement.`);
+      return;
+    }
+    const st = actionState(g, a, kind);
+    if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
+    const mv = moveOf(g, m, a);
+    if (kind === 'deplacement' || kind === 'repli') {
+      store.commit(gg => { gg.activation!.pending = { kind, max: mv }; });
+      this.toast(kind === 'repli' ? 'Repli : l’adversaire peut d’abord attaquer avec chaque figurine au contact (Hors activation). Puis fais glisser la figurine.' : `Fais glisser la figurine : ${fmtIn(mv)} au plus.`);
+    } else if (kind === 'course') {
+      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
+      await this.dice.roll([diceGroup(r, `Course de ${p.name} : jet risqué`, this.theme(m.side))]);
+      store.commit(gg => {
+        const aa = gg.activation!; aa.done.push('course');
+        if (ok) aa.pending = { kind: 'course', max: mv };
+      }, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} tente une Course (jet risqué) : ${diceText(r)} → ${ok ? `réussite, ${fmtIn(mv)} de plus` : 'échec'}` });
+      if (!ok) { this.endActivation('Course ratée (jet risqué)'); this.toast(`Échec (${r.total}) : fin d’activation.`); }
+      else this.toast(`Réussite (${r.total}) : fais glisser la figurine, ${fmtIn(mv)} au plus.`);
+    } else if (kind === 'charge') {
+      this.pending = { attacker: uid, weapon: -1, charge: true };
+      this.board.setTool('target');
+      this.setToolButtons();
+      this.toast('Charge : clique sur l’ennemi visé (à 12” ou moins). Échap pour annuler.');
+    }
+  }
+
+  async declareCharge(att: MiniState, tgt: MiniState) {
+    const g = store.g!; const a = g.activation; if (!a) return;
+    const p = profileOf(g, att);
+    if (tgt.side === att.side) { this.toast('La cible d’une charge doit être une figurine ennemie.'); return; }
+    const d = gap(g, att, tgt);
+    if (d > 12) { this.toast(`Cible à ${fmtIn(d)} : une charge vise un ennemi à 12” ou moins.`); return; }
+    const heavy = p.weapons.some(w => hasKw(w, 'LOURD')) && !(p.keywords ?? []).includes('FORT');
+    let bonus = 0;
+    if (!heavy) { bonus = d6(); await this.dice.roll([{ values: [bonus], label: `Bonus de charge de ${p.name}`, theme: this.theme(att.side) }]); }
+    const max = Math.min(12, p.move + bonus) * (a.halfMove ? 0.5 : 1);
+    store.commit(gg => { const aa = gg.activation!; aa.done.push('charge'); aa.pending = { kind: 'charge', max, target: tgt.uid }; },
+      { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} charge ${profileOf(g, tgt).name} (à ${fmtIn(d)}) : ${p.move}”${heavy ? ' (LOURD : pas de bonus)' : ` + d6 (${bonus})`}${a.halfMove ? ', divisé par 2' : ''} = ${fmtIn(max)}.` });
+    this.toast(max + 1 >= d ? `Charge : ${fmtIn(max)}. Fais glisser la figurine jusqu’au contact.` : `Charge : ${fmtIn(max)}, la cible est à ${fmtIn(d)} : la charge échouera, avance au plus près.`);
+  }
+
+  attackClicked(uid: string, weapon: number) {
+    const g = store.g!; const m = g.minis.find(x => x.uid === uid)!;
+    const w = profileOf(g, m).weapons[weapon];
+    if (g.phase === 'activation') {
+      if (!this.startActivation(uid)) return;
+      const st = actionState(store.g!, store.g!.activation!, w.kind === 'cac' ? 'combat' : 'tir', weapon);
+      if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
+    }
+    this.select(uid);
+    this.startAttack(weapon, false);
   }
 
   // ------------------------------------------------------------------ attaques
-  startAttack(weapon: number) {
+  startAttack(weapon: number, free = true) {
     if (!this.board.selected) return;
-    this.pending = { attacker: this.board.selected, weapon };
+    this.pending = { attacker: this.board.selected, weapon, free };
     this.board.setTool('target');
     this.toast('Clique sur la cible (Échap pour annuler).');
     this.setToolButtons();
@@ -166,8 +357,11 @@ export class App {
     const g = store.g; if (!g || !this.pending) return;
     const att = g.minis.find(m => m.uid === this.pending!.attacker)!;
     const tgt = g.minis.find(m => m.uid === tuid)!;
+    if (this.pending.charge) { this.cancelTarget(); if (tgt.uid !== att.uid) this.declareCharge(att, tgt); return; }
     const w = profileOf(g, att).weapons[this.pending.weapon];
     const weaponIdx = this.pending.weapon;
+    const inAct = !this.pending.free && g.phase === 'activation' && g.activation?.uid === att.uid;
+    const act = inAct ? g.activation! : null;
     this.cancelTarget();
     if (tgt.uid === att.uid) return;
     const d = edgeDist(g, att, tgt);
@@ -186,15 +380,15 @@ export class App {
         ${w.kind !== 'cac' ? `<label><input type="checkbox" name="longRange" ${long ? 'checked' : ''}> Portée longue (−1 DÉ)</label>
         <label><input type="checkbox" name="height"> Tireur 3” ou plus au-dessus (+1 DÉ)</label>` :
         `<label><input type="checkbox" name="height"> Charge plongeante réussie (+1 DÉ)</label>
-        <label><input type="checkbox" name="secondary"> Arme secondaire (−1 DÉ)</label>
-        <label><input type="checkbox" name="justCharged"> L’attaquant vient de charger (BLOCAGE)</label>`}
+        <label><input type="checkbox" name="secondary" ${act?.meleeWeapons?.length ? 'checked' : ''}> Arme secondaire (−1 DÉ)</label>
+        <label><input type="checkbox" name="justCharged" ${act?.done.includes('charge') ? 'checked' : ''}> L’attaquant vient de charger (BLOCAGE)</label>`}
         <label>Autres DÉS (capacités, etc.) <input type="number" name="extraDice" value="0" min="-5" max="5"></label>
         <label>MARQUEURS SANG de la cible dépensés (+1 DÉ BLESSURE chacun, max ${tgt.blood}) <input type="number" name="spendBlood" value="${Math.min(tgt.blood, 6)}" min="0" max="${tgt.blood}"></label>
         <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${tgt.blessing ? 1 : 0}" min="0" max="${tgt.blessing}"></label>
         <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? '' : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
         <div class="row"><button class="primary" type="submit">Lancer</button><button type="button" data-close>Annuler</button></div>
       </form>`);
-    $('#atk').addEventListener('submit', e => {
+    $('#atk').addEventListener('submit', async e => {
       e.preventDefault();
       const f = new FormData(e.target as HTMLFormElement);
       const o: AttackOptions = {
@@ -207,14 +401,27 @@ export class App {
       const r = resolveAttack(g, att, w, tgt, o);
       const spentBlood = o.massacre ? (tgt.down ? 3 : 6) + o.spendBlood : o.spendBlood;
       const title = `${profileOf(g, att).name} ${w.kind === 'cac' ? 'attaque' : 'tire sur'} ${pt.name} (${w.name})`;
+      this.closeModal();
+      const th = this.theme(att.side);
+      await this.dice.roll([...(r.hit ? [diceGroup(r.hit, `${title} : jet de résolution`, th)] : []),
+        ...(r.injury ? [diceGroup(r.injury, `Jet de blessure contre ${pt.name}${r.massacre ? ' (massacre)' : ''}`, th)] : [])]);
+      const reload = inAct && hasKw(w, 'RECHARGEMENT');
       store.commit(gg => {
         const t = gg.minis.find(m => m.uid === tgt.uid)!;
         if (r.effect) applyInjury(gg, t, r, spentBlood, o.spendBlessing);
-      }, { t: Date.now(), turn: g.turn, kind: 'combat', text: `${title}\n${r.lines.join('\n')}` });
+        const aa = gg.activation;
+        if (inAct && aa?.uid === att.uid) {
+          const k = w.kind === 'cac' ? 'combat' : 'tir';
+          if (!aa.done.includes(k)) aa.done.push(k);
+          if (k === 'tir') { if (!hasKw(w, 'ASSAUT')) aa.shotNoAssault = true; if (hasKw(w, 'LOURD')) aa.heavyShot = true; }
+          else aa.meleeWeapons = [...(aa.meleeWeapons ?? []), weaponIdx];
+          if (reload) { const q = gg.minis.find(x => x.uid === att.uid); if (q) q.activated = true; gg.activation = null; }
+        }
+      }, { t: Date.now(), turn: g.turn, kind: 'combat', text: `${title}\n${r.lines.join('\n')}${reload ? '\nRECHARGEMENT : fin d’activation.' : ''}` });
       this.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
         <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
-        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.</p>
-        <div class="row"><button class="primary" data-close>OK</button><button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button></div>`);
+        <p class="small">Le résultat est appliqué à la cible. Ctrl+Z pour annuler.${reload ? ' RECHARGEMENT : l’activation est terminée.' : ''}</p>
+        <div class="row"><button class="primary" data-close>OK</button>${inAct ? '' : `<button data-again="${att.uid},${weaponIdx}">Nouvelle attaque</button>`}</div>`);
     });
   }
 
@@ -244,18 +451,24 @@ export class App {
   }
 
   // ------------------------------------------------------------------ tour
-  initiative() {
+  async initiative() {
     const g = store.g!;
     const up = [0, 1].map(s => g.minis.filter(m => m.side === s && !m.ooa && !m.down).length);
     let who: 0 | 1, txt: string;
     if (up[0] !== up[1]) { who = up[0] < up[1] ? 0 : 1; txt = `${up[0]} contre ${up[1]} figurines debout`; }
-    else { let a = 0, b = 0; while (a === b) { a = d6(); b = d6(); } who = a > b ? 0 : 1; txt = `égalité, départage ${a} contre ${b}`; }
+    else {
+      let a = 0, b = 0; const throws: DiceGroup[] = [];
+      while (a === b) { a = d6(); b = d6(); throws.push({ values: [a, b], label: `Initiative, départage : ${g.sides[0].warband.name} contre ${g.sides[1].warband.name}`, themes: [this.theme(0), this.theme(1)] }); }
+      await this.dice.roll(throws);
+      who = a > b ? 0 : 1; txt = `égalité, départage ${a} contre ${b}`;
+    }
     store.commit(gg => { gg.initiative = who; gg.phase = 'activation'; }, { t: Date.now(), turn: g.turn, kind: 'tour', text: `Initiative : ${g.sides[who].warband.name} (${txt}).` });
   }
 
-  endTurn() {
+  async endTurn() {
     const g = store.g!;
     const lines: string[] = [];
+    const throws: DiceGroup[] = [];
     const shaken = [g.sides[0].shaken, g.sides[1].shaken];
     const fled: number[] = [];
     ([0, 1] as const).forEach(s => {
@@ -267,13 +480,16 @@ export class App {
         const grail = g.sides[1 - s].warband.faction.toLowerCase().includes('graal');
         const r = rollDice(2, (chef ? 1 : 0) - (grail ? 1 : 0));
         const ok = r.total >= 7;
+        throws.push(diceGroup(r, `Moral : ${g.sides[s].warband.name}`, this.theme(s)));
         lines.push(`Moral ${g.sides[s].warband.name} (${lost}/${all.length} À terre ou HdC${chef ? ', CHEF +1 DÉ' : ''}) : ${diceText(r)} → ${ok ? (shaken[s] ? 'réussi, plus Secouée' : 'tient') : shaken[s] ? 'RATÉ : la bande fuit !' : 'raté : Secouée'}`);
         if (!ok && shaken[s]) fled.push(s);
         shaken[s] = !ok;
       }
     });
+    await this.dice.roll(throws);
     store.commit(gg => {
       gg.sides[0].shaken = shaken[0]; gg.sides[1].shaken = shaken[1];
+      gg.activation = null;
       gg.minis.forEach(m => { m.activated = false; });
       gg.turn++; gg.phase = 'initiative'; gg.initiative = null;
     }, { t: Date.now(), turn: g.turn, kind: 'tour', text: [`Fin du tour ${g.turn}.`, ...lines].join('\n') });
@@ -397,6 +613,7 @@ export class App {
         : [{ r: (w.range ?? 0) / 2, color: '#bfe08a', label: `${(w.range ?? 0) / 2}” courte` }, { r: w.range ?? 0, color: '#f0b35a', label: `${w.range}” longue` }]);
     });
     $('#rightBody').addEventListener('mouseleave', () => this.board.showRanges(null, []));
+    $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); });
     $('#rightBody').addEventListener('change', async e => {
       const inp = e.target as HTMLInputElement;
       if (!inp.matches('[data-model]') || !inp.files?.[0] || !store.g) return;
@@ -439,6 +656,7 @@ export class App {
     store.commit(gg => {
       const q = gg.minis.find(x => x.uid === uid)!;
       q[flag] = on;
+      if (gg.activation?.uid === uid && (flag !== 'down' || on)) gg.activation = null;
       if (flag === 'down' && on) q.blood = Math.min(6, Math.max(1, q.blood));
     }, `${p.name} ${labels[flag][on ? 0 : 1]}.`);
   }
@@ -475,7 +693,9 @@ export class App {
     }
     if (d('#btnClearObj')) { if (g.objectives.length && confirm('Retirer tous les objectifs ?')) store.commit(gg => { gg.objectives = []; }, 'Objectifs retirés.'); return; }
     if (d('#btnScreenshot')) { const a = document.createElement('a'); a.href = this.board.screenshot(); a.download = 'trench-croisade.png'; a.click(); return; }
-    if ((el = d('[data-again]'))) { const [u, w] = el.dataset.again!.split(','); this.closeModal(); this.select(u); this.startAttack(+w); return; }
+    if ((el = d('[data-again]'))) { const [u, w] = el.dataset.again!.split(','); this.closeModal(); this.select(u); this.startAttack(+w, true); return; }
+    if ((el = d('#pDice'))) { setDicePrefs({ enabled: (el as HTMLInputElement).checked }); return; }
+    if ((el = d('#pSound'))) { setDicePrefs({ sound: (el as HTMLInputElement).checked }); return; }
 
     // Carte d'unité
     const sel = this.board.selected;
@@ -494,18 +714,29 @@ export class App {
         return;
       }
       if ((el = d('[data-rot]'))) { this.board.rotateSelected(+el.dataset.rot!); return; }
-      if ((el = d('[data-attack]'))) { this.startAttack(+el.dataset.attack!); return; }
+      if ((el = d('[data-act]'))) { this.declareAction(sel!, el.dataset.act!); return; }
+      if ((el = d('[data-attack]'))) { this.attackClicked(sel!, +el.dataset.attack!); return; }
+      if ((el = d('[data-free-attack]'))) { this.startAttack(+el.dataset.freeAttack!, true); return; }
       if ((el = d('[data-ability]'))) {
         const a = p.abilities![+el.dataset.ability!];
-        store.commit(gg => { const q = gg.minis.find(x => x.uid === sel)!; if (a.type === 'unique') q.used.push(a.name); },
+        const isAction = g.phase === 'activation' && a.type === 'action';
+        if (isAction) {
+          if (!this.startActivation(sel!)) return;
+          const st = actionState(store.g!, store.g!.activation!, `cap:${a.name}`);
+          if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
+        }
+        store.commit(gg => {
+          const q = gg.minis.find(x => x.uid === sel)!; if (a.type === 'unique') q.used.push(a.name);
+          if (isAction && gg.activation?.uid === sel) gg.activation.done.push(`cap:${a.name}`);
+        },
           { t: Date.now(), turn: g.turn, kind: 'capacite', text: `${p.name} utilise « ${a.name} » : ${a.text}` });
         this.toast(`${p.name} utilise « ${a.name} ».`);
         return;
       }
       if (d('[data-run]')) {
-        const r = rollDice(2, (g.sides[m.side].shaken ? 0 : 0) - (m.down ? 1 : 0)); const o = outcomeOf(r.total);
-        store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} court (jet risqué) : ${diceText(r)} → ${o === 'echec' ? 'échec, fin d’activation' : 'réussite, second déplacement de ' + p.move + '”'}` });
-        this.toast(o === 'echec' ? `Échec (${r.total}) : fin d’activation.` : `Réussite (${r.total}) : +${p.move}” de course.`);
+        const r = rollDice(2, -(m.down ? 1 : 0)); const o = outcomeOf(r.total);
+        this.dice.roll([diceGroup(r, `${p.name} : jet de course`, this.theme(m.side))]).then(() => store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} court (jet risqué) : ${diceText(r)} → ${o === 'echec' ? 'échec, fin d’activation' : 'réussite, second déplacement de ' + p.move + '”'}` })
+        ).then(() => this.toast(o === 'echec' ? `Échec (${r.total}) : fin d’activation.` : `Réussite (${r.total}) : +${p.move}” de course.`));
         return;
       }
       if (d('[data-charge]')) {
@@ -513,6 +744,7 @@ export class App {
         const r = heavy ? 0 : d6();
         const mv = (m.down ? p.move / 2 : p.move);
         const tot = Math.min(12, mv + r);
+        if (!heavy) this.dice.roll([{ values: [r], label: `Bonus de charge de ${p.name}`, theme: this.theme(m.side) }]);
         store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} charge : ${mv}”${heavy ? ' (LOURD, sans d6)' : ` + d6 (${r})`} = ${tot}” (max 12”).` });
         this.board.showRanges(sel, [{ r: tot, color: '#e05a4a', label: `charge ${tot}”` }]);
         this.toast(`Charge : ${tot}”. Déplace la figurine jusqu’au contact.`);
@@ -529,23 +761,31 @@ export class App {
     // Panneau de dés
     if (d('#rollRes')) {
       const n = +$<HTMLInputElement>('#rDice').value || 0; const r = rollDice(2, n); const o = outcomeOf(r.total);
-      $('#resOut').innerHTML = diceHtml(r) + `<p class="verdict ${o === 'echec' ? 'bad' : 'good'}">${outcomeLabel[o]}</p>`;
-      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `Jet de résolution (${n >= 0 ? '+' : ''}${n} DÉ) : ${diceText(r)} → ${outcomeLabel[o]}` });
+      $('#resOut').innerHTML = '';
+      this.dice.roll([diceGroup(r, 'Jet de résolution', this.panelTheme())]).then(() => { const out = $('#resOut'); if (out) out.innerHTML = diceHtml(r) + `<p class="verdict ${o === 'echec' ? 'bad' : 'good'}">${outcomeLabel[o]}</p>`;
+      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `Jet de résolution (${n >= 0 ? '+' : ''}${n} DÉ) : ${diceText(r)} → ${outcomeLabel[o]}` }); });
       return;
     }
     if (d('#rollInj')) {
       const n = +$<HTMLInputElement>('#iDice').value || 0, arm = +$<HTMLInputElement>('#iArm').value || 0, mas = $<HTMLInputElement>('#iMas').checked;
       const r = rollDice(mas ? 3 : 2, n); const t2 = r.total - arm;
-      $('#injOut').innerHTML = diceHtml(r) + `<p class="verdict ${t2 >= 9 ? 'bad' : t2 >= 2 ? 'mid' : 'good'}">${arm ? `${r.total} − ${arm} = ` : ''}${t2} · ${injuryLabel(t2)}</p>`;
-      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `Jet de blessure${mas ? ' (massacre)' : ''} : ${diceText(r)}${arm ? ` − ${arm}` : ''} → ${injuryLabel(t2)}` });
+      $('#injOut').innerHTML = '';
+      this.dice.roll([diceGroup(r, 'Jet de blessure', this.panelTheme())]).then(() => { const out = $('#injOut'); if (out) out.innerHTML = diceHtml(r) + `<p class="verdict ${t2 >= 9 ? 'bad' : t2 >= 2 ? 'mid' : 'good'}">${arm ? `${r.total} − ${arm} = ` : ''}${t2} · ${injuryLabel(t2)}</p>`;
+      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `Jet de blessure${mas ? ' (massacre)' : ''} : ${diceText(r)}${arm ? ` − ${arm}` : ''} → ${injuryLabel(t2)}` }); });
       return;
     }
     if (d('#rollD6')) {
-      const v = d6(); $('#d6Out').innerHTML = `<span class="die">${v}</span>`;
-      store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `d6 : ${v}` });
+      const v = d6(); $('#d6Out').innerHTML = '';
+      this.dice.roll([{ values: [v], label: 'd6', theme: this.panelTheme() }]).then(() => { const out = $('#d6Out'); if (out) out.innerHTML = `<span class="die">${v}</span>`;
+        store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `d6 : ${v}` }); });
       return;
     }
   }
+}
+
+/** Groupe de dés 3D d'un jet : met en évidence les dés gardés s'il y a des DÉS en plus. */
+function diceGroup(r: Roll, label: string, theme?: DiceTheme): DiceGroup {
+  return { values: r.dice, keep: r.dice.length > r.base ? r.keep : undefined, label, theme };
 }
 
 function ctrlLabel(c: Control) { return c === 'joueur' ? 'toi' : c === 'automa' ? 'automa' : 'adversaire'; }
@@ -556,7 +796,8 @@ function diceHtml(r: ReturnType<typeof rollDice>) {
 const HELP = `<div class="help">
   <h4>Commandes</h4>
   <ul>
-    <li><b>Clic gauche + glisser</b> sur une figurine : la déplacer (cercles de Mouvement et de course, distance parcourue).</li>
+    <li><b>Phase d’Activation</b> : clique une figurine, choisis une ACTION sur sa carte (Déplacement, Course, Charge, Repli, ou les boutons Tirer / Combattre des armes), puis fais-la glisser dans le cercle. <b>Fin d’activation</b> quand elle a fini.</li>
+    <li><b>Maj + glisser</b> : placement libre (déploiement, corrections). Hors phase d’Activation, le glisser est libre.</li>
     <li><b>Clic gauche + glisser</b> dans le vide : tourner la caméra. <b>Clic droit</b> : la déplacer. <b>Molette</b> : zoom.</li>
     <li><b>ZQSD</b> / WASD / flèches : déplacer la caméra. <b>F</b> : centrer sur la sélection.</li>
     <li><b>R</b> / Maj+R ou <b>Alt + molette</b> : tourner la figurine.</li>
@@ -567,6 +808,7 @@ const HELP = `<div class="help">
   </ul></div>`;
 
 const DICE_PANEL = `<div class="dicepanel">
+  %PREFS%
   <section><h4>Jet de résolution</h4>
     <label>DÉS (+/−) <input type="number" id="rDice" value="0" min="-6" max="6"></label>
     <button class="primary" id="rollRes">Lancer 2d6</button><div id="resOut"></div>
@@ -591,6 +833,7 @@ const LAYOUT = `
       <span class="small">Initiative : <b id="initiative">—</b></span>
       <button id="btnInit" class="sm">Initiative</button>
       <button id="btnEndTurn" class="sm primary">Fin du tour</button>
+      <span id="active" class="small"></span>
     </div>
     <div class="tools">
       <button data-tool="select" class="sm on" title="Sélection et déplacement">✋</button>

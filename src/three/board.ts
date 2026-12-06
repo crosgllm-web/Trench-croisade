@@ -7,6 +7,9 @@ import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
 
 export type Tool = 'select' | 'measure' | 'target';
+export type MoveKind = 'deplacement' | 'course' | 'charge' | 'repli' | 'libre';
+/** Déplacement déclaré : la figurine peut être déplacée de `max` pouces au plus (centre à centre). */
+export interface MoveMode { uid: string; kind: MoveKind; max: number; label: string }
 
 interface MiniView {
   root: THREE.Group;      // position/rotation sur la table
@@ -21,10 +24,13 @@ interface MiniView {
 export interface BoardEvents {
   select(uid: string | null): void;
   hover(uid: string | null): void;
-  moved(uid: string, x: number, z: number, rot: number, dist: number): void;
+  /** `armed` : fin d'un déplacement déclaré (sinon placement libre ou rotation). */
+  moved(uid: string, x: number, z: number, rot: number, dist: number, armed: boolean): void;
   objectiveMoved(id: string, x: number, z: number): void;
   target(uid: string): void;
   cancelTool(): void;
+  /** La figurine peut-elle être déplacée maintenant ? `free` : Maj enfoncée (placement libre). */
+  canDrag(uid: string, free: boolean): boolean;
 }
 
 const tmpV = new THREE.Vector3();
@@ -41,6 +47,7 @@ export class Board {
   hovered: string | null = null;
   showGrid = false;
   modelKeys = new Set<string>();
+  moveMode: MoveMode | null = null;
 
   private views = new Map<string, MiniView>();
   private objViews = new Map<string, THREE.Group>();
@@ -51,7 +58,7 @@ export class Board {
   private grid: THREE.GridHelper;
   private overlay = new THREE.Group();        // anneaux de mouvement, lignes de mesure…
   private rangeGroup = new THREE.Group();     // portées d'armes
-  private drag: { uid?: string; obj?: string; sx: number; sz: number; ox: number; oz: number; moved: boolean } | null = null;
+  private drag: { uid?: string; obj?: string; sx: number; sz: number; ox: number; oz: number; moved: boolean; max?: number } | null = null;
   private measure: { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; line: THREE.Line; label: CSS2DObject; active: boolean } | null = null;
   private keys = new Set<string>();
   private host: HTMLElement;
@@ -305,7 +312,7 @@ export class Board {
   }
 
   private syncDeploy(g: GameState) {
-    this.deployGroup.clear();
+    clearGroup(this.deployGroup);
     if (g.phase !== 'deploiement') return;
     const sc = SCENARIOS.find(s => s.id === g.scenarioId);
     const d = sc?.deploy ?? 6;
@@ -332,9 +339,18 @@ export class Board {
     this.updateHoverDistance();
   }
 
+  /** Arme (ou désarme) un déplacement déclaré et affiche son cercle. */
+  armMove(mm: MoveMode | null) {
+    this.moveMode = mm;
+    clearGroup(this.overlay);
+    if (!mm || !this.g) return;
+    const m = this.g.minis.find(x => x.uid === mm.uid); if (!m) return;
+    this.overlay.add(circle(m.x, m.z, mm.max, mm.kind === 'charge' ? '#e05a4a' : '#e7d48c', `${mm.label} ${fmtIn(mm.max)} : fais glisser la figurine`, true));
+  }
+
   /** Affiche des cercles de portée (en pouces, mesurés depuis le bord du socle). */
   showRanges(uid: string | null, ranges: { r: number; color: string; label: string }[]) {
-    this.rangeGroup.clear();
+    clearGroup(this.rangeGroup);
     if (!uid || !this.g) return;
     const m = this.g.minis.find(x => x.uid === uid); if (!m) return;
     const br = baseRadius(profileOf(this.g, m));
@@ -366,7 +382,7 @@ export class Board {
   rotateSelected(deg: number) {
     if (!this.selected || !this.g) return;
     const m = this.g.minis.find(x => x.uid === this.selected); if (!m) return;
-    this.ev.moved(m.uid, m.x, m.z, m.rot + (deg * Math.PI) / 180, 0);
+    this.ev.moved(m.uid, m.x, m.z, m.rot + (deg * Math.PI) / 180, 0, false);
   }
 
   private setPointer(e: PointerEvent) {
@@ -414,8 +430,10 @@ export class Board {
       this.controls.enabled = false;
       if (uid) {
         const m = this.g.minis.find(x => x.uid === uid)!;
-        this.drag = { uid, sx: m.x, sz: m.z, ox: p.x - m.x, oz: p.z - m.z, moved: false };
         this.ev.select(uid);
+        if (!this.ev.canDrag(uid, e.shiftKey)) { this.controls.enabled = true; return; }
+        const armed = !e.shiftKey && this.moveMode?.uid === uid ? this.moveMode.max : undefined;
+        this.drag = { uid, sx: m.x, sz: m.z, ox: p.x - m.x, oz: p.z - m.z, moved: false, max: armed };
       } else {
         const o = this.g.objectives.find(x => x.id === obj)!;
         this.drag = { obj: obj!, sx: o.x, sz: o.z, ox: p.x - o.x, oz: p.z - o.z, moved: false };
@@ -440,7 +458,12 @@ export class Board {
     }
     if (this.drag) {
       const p = this.floorPoint(); if (!p) return;
-      const x = clamp(p.x - this.drag.ox, 0.3, TABLE_SIZE - 0.3), z = clamp(p.z - this.drag.oz, 0.3, TABLE_SIZE - 0.3);
+      let x = clamp(p.x - this.drag.ox, 0.3, TABLE_SIZE - 0.3), z = clamp(p.z - this.drag.oz, 0.3, TABLE_SIZE - 0.3);
+      // Déplacement déclaré : on ne peut pas dépasser la distance autorisée.
+      const dd = Math.hypot(x - this.drag.sx, z - this.drag.sz);
+      if (this.drag.max != null && dd > this.drag.max) {
+        const k = this.drag.max / dd; x = this.drag.sx + (x - this.drag.sx) * k; z = this.drag.sz + (z - this.drag.sz) * k;
+      }
       if (Math.hypot(x - this.drag.sx, z - this.drag.sz) > 0.05) this.drag.moved = true;
       if (this.drag.uid) {
         const v = this.views.get(this.drag.uid)!;
@@ -465,11 +488,12 @@ export class Board {
     if (this.measure?.active) { this.measure.active = false; return; }
     if (this.drag && this.g) {
       const d = this.drag; this.drag = null;
-      this.overlay.clear();
+      clearGroup(this.overlay);
       if (d.uid) {
         const v = this.views.get(d.uid)!;
         const m = this.g.minis.find(x => x.uid === d.uid)!;
-        if (d.moved) this.ev.moved(d.uid, v.root.position.x, v.root.position.z, m.rot, Math.hypot(v.root.position.x - d.sx, v.root.position.z - d.sz));
+        v.root.position.y = 0;
+        if (d.moved) this.ev.moved(d.uid, v.root.position.x, v.root.position.z, m.rot, Math.hypot(v.root.position.x - d.sx, v.root.position.z - d.sz), d.max != null);
         else v.root.position.set(m.x, 0, m.z);
       } else if (d.obj && d.moved) {
         const v = this.objViews.get(d.obj)!;
@@ -487,12 +511,12 @@ export class Board {
   // ------------------------------------------------------------------- aides
   private drawMoveGuide(uid: string, x: number, z: number) {
     const g = this.g!, m = g.minis.find(q => q.uid === uid)!, p = profileOf(g, m);
-    this.overlay.clear();
-    const mv = m.down ? p.move / 2 : p.move;
-    this.overlay.add(circle(m.x, m.z, mv, '#e7d48c', `${fmtIn(mv)} mouvement`, true));
-    this.overlay.add(circle(m.x, m.z, mv * 2, '#d08a4a', `${fmtIn(mv * 2)} + course`, true));
+    clearGroup(this.overlay);
+    const armed = this.drag?.max != null && this.moveMode?.uid === uid ? this.moveMode : null;
+    const mv = armed ? armed.max : m.down ? p.move / 2 : p.move;
+    this.overlay.add(circle(m.x, m.z, mv, armed?.kind === 'charge' ? '#e05a4a' : '#e7d48c', armed ? `${armed.label} ${fmtIn(mv)}` : `${fmtIn(mv)} mouvement (placement libre)`, true));
     const d = Math.hypot(x - m.x, z - m.z);
-    const col = d <= mv + 1e-3 ? '#bfe08a' : d <= 2 * mv + 1e-3 ? '#f0b35a' : '#e05a4a';
+    const col = d <= mv + 1e-3 ? '#bfe08a' : '#e05a4a';
     const ln = line(new THREE.Vector3(m.x, 0.05, m.z), new THREE.Vector3(x, 0.05, z), col);
     this.overlay.add(ln);
     // Fantôme à la position de départ
@@ -502,7 +526,7 @@ export class Board {
     this.overlay.add(tag(new THREE.Vector3(x, 1.6, z), `${fmtIn(d)}`, col));
     // Alerte : à 1” d'un ennemi
     const near = g.minis.filter(o => o.side !== m.side && !o.ooa && edgeDist(g, m, o, x, z) <= 1);
-    if (near.length) this.overlay.add(tag(new THREE.Vector3(x, 2.3, z), 'à 1” d’un ennemi : charge', '#e05a4a'));
+    if (near.length && armed?.kind !== 'charge') this.overlay.add(tag(new THREE.Vector3(x, 2.3, z), 'à 1” d’un ennemi : interdit hors charge', '#e05a4a'));
   }
 
   private startMeasure(p: THREE.Vector3, ra: number) {
@@ -562,6 +586,11 @@ export class Board {
 // ------------------------------------------------------------------ utilitaires
 export function edgeDist(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) {
   return Math.max(0, Math.hypot(ax - b.x, az - b.z) - baseRadius(profileOf(g, a)) - baseRadius(profileOf(g, b)));
+}
+/** Vide un groupe en retirant aussi les étiquettes HTML (CSS2D) qu'il contient, même imbriquées. */
+function clearGroup(grp: THREE.Object3D) {
+  grp.traverse(o => { if (o instanceof CSS2DObject) o.element.remove(); });
+  grp.clear();
 }
 /** Chaque figurine a ses propres matériaux (pour la griser sans toucher aux autres). */
 function ownMaterials(o: THREE.Object3D) {

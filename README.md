@@ -25,8 +25,17 @@ Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produ
 - **Figurines** générées en 3D, sur socles à la bonne taille (32 mm, 40 mm…), aux couleurs de la bande.
   Chaque profil peut recevoir **son propre modèle 3D** (`.glb`, `.gltf`, `.stl`, `.obj`) depuis sa carte : il est
   mis à l’échelle automatiquement et gardé dans le navigateur.
-- **Déplacement libre** au glisser : cercles de Mouvement et de course, distance parcourue, alerte à 1” d’un ennemi.
-  Rotation avec R / Maj+R ou Alt + molette.
+- **Activation selon les règles** (p. 33 à 37) : on choisit une figurine, puis on déclare ses ACTIONS sur sa carte :
+  Déplacement, Course (jet risqué), Charge (d6 + Mouvement, 12” max, sur une cible à 12”) ou Repli, Tir, Combat
+  (deux armes au plus, la seconde en arme secondaire), ACTIONS des capacités. Chaque type une fois ; une seule des
+  trois actions Déplacement / Charge / Repli ; Tir et Charge/Combat exclusifs sauf ASSAUT ; PISTOLET au contact ;
+  LOURD sans mouvement ; RECHARGEMENT et jet risqué raté terminent l’activation ; une figurine À terre se relève
+  avec un Mouvement réduit de moitié. Le déplacement déclaré est limité au cercle autorisé, et refusé s’il finit à
+  1” d’un ennemi (sauf charge) ou, pour un repli, à 1” ou moins.
+- **Placement libre** : Maj + glisser (déploiement, corrections), et un volet « Hors activation » sur la carte pour
+  les attaques de réaction. Rotation avec R / Maj+R ou Alt + molette.
+- **Dés 3D** à la manière de Dice So Nice : vraie physique, son de roulement, dés gardés mis en évidence, dés aux
+  couleurs et au symbole de chaque faction (croix, croissant, ancre, calice…). Désactivables dans l’onglet Dés.
 - **Règle** (M) : mesure libre, ou socle à socle en partant/arrivant sur une figurine. Figurine sélectionnée + survol
   d’une autre : distance socle à socle instantanée. Survol d’une arme sur la carte : cercles de portée courte/longue.
 - **Liste des unités** des deux bandes ; au survol la carte apparaît, au clic elle s’ouvre à droite avec ses commandes.
@@ -54,7 +63,8 @@ importe-les depuis le menu : le format et un message prêt à coller dans ton pr
 
 | Action | Commande |
 |---|---|
-| Déplacer une figurine | clic gauche + glisser dessus |
+| Déplacer une figurine | ACTION sur sa carte, puis clic gauche + glisser dessus |
+| Placement libre | Maj + glisser |
 | Tourner la caméra | clic gauche + glisser dans le vide |
 | Déplacer la caméra | clic droit + glisser, ou ZQSD / WASD / flèches |
 | Zoom | molette |
