@@ -1,4 +1,13 @@
 import type { Warband } from './types';
+import { fromRegistre, type Registre } from './registre';
+import abordage from '../../examples/equipe_abordage_500.json';
+import antiocheS1 from '../../examples/scenario1_antioche_500.json';
+
+/** Bandes de la partie test : ta liste du Registre contre l'adversaire du scénario I. */
+export const TEST_WARBANDS: Warband[] = [
+  ...fromRegistre(abordage as unknown as Registre).bands,
+  ...fromRegistre(antiocheS1 as unknown as Registre).bands,
+];
 
 // ---------------------------------------------------------------------------
 // BANDES D'EXEMPLE
@@ -8,6 +17,7 @@ import type { Warband } from './types';
 // ---------------------------------------------------------------------------
 
 export const EXAMPLE_WARBANDS: Warband[] = [
+  ...TEST_WARBANDS,
   {
     id: 'exemple-antioche',
     name: 'Compagnie du Lieutenant Varn',

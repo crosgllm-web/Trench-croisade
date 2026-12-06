@@ -89,6 +89,7 @@ export function resolveAttack(g: GameState, att: MiniState, w: Weapon, tgt: Mini
   let inet = 0;
   const imods: string[] = [];
   if (outcome === 'critique') { const c = has(w, 'CRITIQUE') ? 2 : 1; inet += c; imods.push(`critique +${c}`); }
+  if (w.injuryDice) { inet += w.injuryDice; imods.push(`arme ${fmt(w.injuryDice)} DÉ BLESSURE`); }
   if (melee && tgt.down) { inet++; imods.push('cible À terre +1'); }
   if (!melee && o.longRange && has(w, 'CHEVROTINE')) { inet--; imods.push('CHEVROTINE −1'); }
   if (o.spendBlood) { inet += o.spendBlood; imods.push(`${o.spendBlood} SANG dépensé(s)`); }

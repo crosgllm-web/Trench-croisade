@@ -1,0 +1,280 @@
+{
+ "format": "registre-trench-crusade",
+ "version": 1,
+ "date": "2026-11-21T19:02:56.005Z",
+ "bandes": [
+  {
+   "id": "np000008",
+   "nom": "Équipe d’abordage",
+   "faction": "pilleurs",
+   "mode": "oneshot",
+   "budget": 500,
+   "coffre": {
+    "ducats": 0,
+    "gloire": 0
+   },
+   "figurines": [
+    {
+     "uid": "np000001",
+     "unite": "capitaine",
+     "merc": false,
+     "nom": "Capitaine",
+     "options": [],
+     "equip": [
+      {
+       "eq": "pistolet",
+       "cout": 6,
+       "gloire": 0,
+       "og": false
+      },
+      {
+       "eq": "pilleurs_hache_abordage",
+       "cout": 10,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 80,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false
+    },
+    {
+     "uid": "np000002",
+     "unite": "oint_pilleur",
+     "merc": false,
+     "nom": "L’Oint",
+     "options": [],
+     "equip": [
+      {
+       "eq": "armure_renforcee",
+       "base": true,
+       "inclus": true,
+       "cout": 0,
+       "gloire": 0
+      },
+      {
+       "eq": "marque_infernale",
+       "base": true,
+       "inclus": true,
+       "cout": 0,
+       "gloire": 0
+      },
+      {
+       "eq": "grand_marteau",
+       "cout": 10,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 95,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false
+    },
+    {
+     "uid": "np000003",
+     "unite": "choriste_noye",
+     "merc": false,
+     "nom": "Choriste",
+     "options": [],
+     "equip": [
+      {
+       "eq": "pistolet",
+       "cout": 6,
+       "gloire": 0,
+       "og": false
+      },
+      {
+       "eq": "epee_hache",
+       "cout": 4,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 65,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false
+    },
+    {
+     "uid": "np000004",
+     "unite": "pilleur",
+     "merc": false,
+     "nom": "Légionnaire 1",
+     "options": [
+      "legionnaire",
+      "progression_invisible"
+     ],
+     "equip": [
+      {
+       "eq": "pistolet_mitrailleur",
+       "cout": 25,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 50,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false,
+     "adj": {
+      "mvt": 0,
+      "tir": 1,
+      "cac": 0,
+      "arm": 0
+     }
+    },
+    {
+     "uid": "np000005",
+     "unite": "pilleur",
+     "merc": false,
+     "nom": "Légionnaire 2",
+     "options": [
+      "legionnaire"
+     ],
+     "equip": [
+      {
+       "eq": "pistolet_mitrailleur",
+       "cout": 25,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 40,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false,
+     "adj": {
+      "mvt": 0,
+      "tir": 1,
+      "cac": 0,
+      "arm": 0
+     }
+    },
+    {
+     "uid": "np000006",
+     "unite": "pilleur",
+     "merc": false,
+     "nom": "Pilleur 1",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 10,
+       "gloire": 0,
+       "og": false
+      },
+      {
+       "eq": "baionnette",
+       "cout": 2,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 30,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false
+    },
+    {
+     "uid": "np000007",
+     "unite": "pilleur",
+     "merc": false,
+     "nom": "Pilleur 2",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 10,
+       "gloire": 0,
+       "og": false
+      },
+      {
+       "eq": "baionnette",
+       "cout": 2,
+       "gloire": 0,
+       "og": false
+      }
+     ],
+     "coutPaye": 30,
+     "gloirePaye": 0,
+     "xp": 0,
+     "cicatrices": 0,
+     "sequelles": "",
+     "competences": "",
+     "statut": "actif",
+     "notes": "",
+     "nouvelle": true,
+     "promu": false
+    }
+   ],
+   "armurerie": [],
+   "parties": 0,
+   "pv": 0,
+   "journal": [],
+   "mouvements": [],
+   "notes": "Liste 500 ducats, uniquement les 7 figurines hérétiques de la boîte Carcass Front.",
+   "exploration": "",
+   "valide": false,
+   "equipesFeu": ""
+  },
+  {
+   "id": "np000009",
+   "nom": "Bande adverse",
+   "faction": "affliction",
+   "mode": "oneshot",
+   "budget": 500,
+   "coffre": {
+    "ducats": 500,
+    "gloire": 0
+   },
+   "figurines": [],
+   "armurerie": [],
+   "parties": 0,
+   "pv": 0,
+   "journal": [],
+   "mouvements": [],
+   "notes": "",
+   "exploration": "",
+   "valide": false,
+   "equipesFeu": ""
+  }
+ ]
+}

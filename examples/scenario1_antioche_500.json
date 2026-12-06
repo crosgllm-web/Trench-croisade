@@ -1,0 +1,186 @@
+{
+ "format": "registre-trench-crusade",
+ "version": 1,
+ "bandes": [
+  {
+   "id": "s1-antioche",
+   "nom": "Section de la Nouvelle-Antioche",
+   "faction": "antioche",
+   "mode": "oneshot",
+   "budget": 500,
+   "notes": "Adversaire de test pour le scénario I, jouée par l’automa. Construite avec le catalogue du Registre des bandes.",
+   "figurines": [
+    {
+     "uid": "ant01",
+     "unite": "lieutenant",
+     "merc": false,
+     "nom": "Lieutenant",
+     "options": [],
+     "equip": [
+      {
+       "eq": "pistolet_auto",
+       "cout": 0
+      },
+      {
+       "eq": "epee_hache",
+       "cout": 0
+      },
+      {
+       "eq": "armure_standard",
+       "cout": 0
+      },
+      {
+       "eq": "grenades_frag",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 116,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant02",
+     "unite": "pretre_sniper",
+     "merc": false,
+     "nom": "Prêtre sniper",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_sniper",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 85,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant03",
+     "unite": "soldat_choc",
+     "merc": false,
+     "nom": "Soldat de choc",
+     "options": [],
+     "equip": [
+      {
+       "eq": "epee_hache_2m",
+       "cout": 0
+      },
+      {
+       "eq": "armure_standard",
+       "cout": 0
+      },
+      {
+       "eq": "casque_combat",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 77,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant04",
+     "unite": "infirmier",
+     "merc": false,
+     "nom": "Infirmier militaire",
+     "options": [],
+     "equip": [
+      {
+       "eq": "armure_standard",
+       "inclus": true,
+       "base": true,
+       "cout": 0
+      },
+      {
+       "eq": "masque_gaz",
+       "cout": 0
+      },
+      {
+       "eq": "trousse_soins",
+       "cout": 0
+      },
+      {
+       "eq": "misericorde",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 65,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant05",
+     "unite": "yeoman",
+     "merc": false,
+     "nom": "Yeoman 1",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 0
+      },
+      {
+       "eq": "baionnette",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 37,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant06",
+     "unite": "yeoman",
+     "merc": false,
+     "nom": "Yeoman 2",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 0
+      },
+      {
+       "eq": "baionnette",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 37,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant07",
+     "unite": "yeoman",
+     "merc": false,
+     "nom": "Yeoman 3",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 0
+      },
+      {
+       "eq": "baionnette",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 37,
+     "statut": "actif"
+    },
+    {
+     "uid": "ant08",
+     "unite": "yeoman",
+     "merc": false,
+     "nom": "Yeoman 4",
+     "options": [],
+     "equip": [
+      {
+       "eq": "fusil_verrou",
+       "cout": 0
+      },
+      {
+       "eq": "baionnette",
+       "cout": 0
+      }
+     ],
+     "coutPaye": 37,
+     "statut": "actif"
+    }
+   ]
+  }
+ ]
+}

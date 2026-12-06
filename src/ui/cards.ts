@@ -10,7 +10,7 @@ const dice = (n: number) => (n === 0 ? '—' : `${fmt(n)} DÉ`);
 
 export function weaponLine(w: Weapon) {
   const kind = w.kind === 'cac' ? 'Corps à corps' : w.kind === 'grenade' ? 'Grenade' : `${w.range ?? '?'}”`;
-  return `${esc(kind)}${w.hit ? ` · ${fmt(w.hit)} DÉ` : ''}${w.injury ? ` · ${fmt(w.injury)} BLESS.` : ''}`;
+  return `${esc(kind)}${w.hit ? ` · ${fmt(w.hit)} DÉ` : ''}${w.injuryDice ? ` · ${fmt(w.injuryDice)} DÉ BLESS.` : ''}${w.injury ? ` · ${fmt(w.injury)} MOD. BLESS.` : ''}`;
 }
 
 /**

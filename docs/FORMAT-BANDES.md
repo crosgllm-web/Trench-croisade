@@ -91,3 +91,13 @@ Colle ce message dans le projet Claude où tu as construit tes bandes :
 > `look` parmi soldat, officier, lourd, bete, pretre, tireur.
 
 Enregistre chaque réponse dans un fichier `.json` puis importe-le.
+
+## Import direct du Registre des bandes
+
+Le menu « Importer une bande » accepte aussi le fichier exporté par l'outil **Registre des bandes**
+(`"format": "registre-trench-crusade"`). Les profils et l'équipement sont recalculés à partir du
+catalogue `src/data/catalogue.ts` (extrait de `DATA` du Registre) : options, ajustements (`adj`),
+armure incluse, coût total. Une faction, une unité ou un équipement absents du catalogue sont signalés
+à l'import ; il suffit d'y recopier l'entrée correspondante du Registre.
+
+Catalogue actuel : Pilleurs hérétiques et Nouvelle-Antioche (unités de base) et l'armurerie commune.

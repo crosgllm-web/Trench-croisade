@@ -1,7 +1,8 @@
 import type { GameState, MiniState, Control, Phase } from '../game/state';
 import { store, newGame, profileOf, listSaves, readSave, deleteSave, currentSaveId, customWarbands, saveCustomWarband,
   deleteCustomWarband, validateWarband, uid, TABLE_SIZE } from '../game/state';
-import { EXAMPLE_WARBANDS } from '../data/warbands';
+import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
+import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
 import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, type AttackOptions } from '../game/dice';
 import { Board, edgeDist, fmtIn } from '../three/board';
@@ -300,6 +301,7 @@ export class App {
             <label>Scénario <select name="scenario">${SCENARIOS.map(s => `<option value="${s.id}">${s.num !== '—' ? s.num + ' · ' : ''}${esc(s.name)}${s.page ? ` (p. ${s.page})` : ''}</option>`).join('')}</select></label>
             <button class="primary" type="submit">Commencer</button>
           </form>
+          <div class="row"><button id="testGame">Partie test : Équipe d’abordage contre l’automa (scénario I)</button></div>
         </section>
         <section>
           <h3>Parties sauvegardées</h3>
@@ -320,6 +322,11 @@ export class App {
       this.board.viewFrom(0);
       this.open(g);
     });
+    $('#testGame')?.addEventListener('click', () => {
+      const [a, b] = TEST_WARBANDS;
+      this.board.viewFrom(0);
+      this.open(newGame(a, b, 's1', 'automa'));
+    });
     $('#importGame').addEventListener('change', async e => {
       const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return;
       try { const g = JSON.parse(await file.text()) as GameState; if (!g.sides || !g.minis) throw new Error('fichier de partie invalide'); g.id = uid(); this.open(g); }
@@ -330,7 +337,11 @@ export class App {
       for (const file of files) {
         try {
           const raw = JSON.parse(await file.text());
-          for (const w of Array.isArray(raw) ? raw : [raw]) saveCustomWarband(validateWarband(w));
+          if (isRegistre(raw)) {
+            const r = fromRegistre(raw);
+            r.bands.forEach(w => saveCustomWarband(validateWarband(w)));
+            if (r.warnings.length) alert(`${file.name} : ${r.bands.length} bande(s) importée(s).\n\n${r.warnings.join('\n')}`);
+          } else for (const w of Array.isArray(raw) ? raw : [raw]) saveCustomWarband(validateWarband(w));
         } catch (err) { alert(`${file.name} : ${(err as Error).message}`); }
       }
       this.showMenu();

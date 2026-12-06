@@ -12,6 +12,8 @@ export interface Weapon {
   hit?: number;
   /** Modificateur de blessure (+1 = +1 MODIFICATEUR BLESSURE). */
   injury?: number;
+  /** DÉS de blessure (+1 = +1 DÉ BLESSURE : un dé de plus, on garde les meilleurs). */
+  injuryDice?: number;
   keywords?: string[];
   notes?: string;
 }
