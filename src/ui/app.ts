@@ -276,7 +276,7 @@ export class App {
     }
     store.commit(gg => {
       const q = gg.minis.find(v => v.uid === uid)!;
-      if (rot == null) rot = Math.atan2(x - q.x, z - q.z);
+      if (rot == null) rot = Math.atan2(q.x - x, q.z - z);
       q.x = x; q.z = z; q.rot = rot;
       const aa = gg.activation!;
       if (!aa.done.includes(kind)) aa.done.push(kind);

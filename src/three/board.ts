@@ -685,7 +685,7 @@ export class Board {
     const v = this.views.get(uid), m = this.g?.minis.find(q => q.uid === uid);
     if (!v || !m) return Promise.resolve();
     const sx = m.x, sz = m.z, t0 = performance.now();
-    v.root.rotation.y = Math.atan2(x - sx, z - sz);
+    v.root.rotation.y = Math.atan2(sx - x, sz - z); // les figurines regardent vers −Z
     return new Promise(res => {
       const step = () => {
         const k = Math.min(1, (performance.now() - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;

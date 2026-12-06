@@ -100,7 +100,7 @@ export function fromRegistre(reg: Registre): ImportReport {
         id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || kw.includes('ÉLITE'),
         cost, costGlory: f.gloirePaye ?? u.gloire ?? 0, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
         armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, baseW: baseWidth(u.socle), keywords: kw.filter(k => k !== 'ÉLITE'),
-        weapons, equipment, abilities, look,
+        weapons, equipment, abilities, look, model: f.merc ? `merc/${f.unite}` : `${fac.parent ?? b.faction}/${f.unite}`,
       });
     });
     if (!units.length) continue;

@@ -48,6 +48,8 @@ export interface UnitProfile {
   weapons: Weapon[];
   equipment?: string[];
   abilities?: Ability[];
+  /** Clé de la fiche de design 3D : « faction/unité » (catalogue). */
+  model?: string;
   /** Silhouette par défaut si aucun modèle 3D n'est importé. */
   look?: 'soldat' | 'officier' | 'lourd' | 'bete' | 'pretre' | 'tireur';
 }
