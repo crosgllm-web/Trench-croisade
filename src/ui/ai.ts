@@ -15,7 +15,14 @@ import type { Weapon } from '../data/types';
 import { guessProfile, type AutomaProfile } from '../data/rules';
 import { actionState, engagedWith, enemiesOf, gap, hasKw, moveOf, type Activation } from '../game/activation';
 import { pathInfo, sight, placementError, crossesEnemy, passesNearEnemy, type PathInfo } from '../game/terrain';
-import type { AttackOptions } from '../game/dice';
+import { injuryLabel, outcomeLabel, type AttackOptions } from '../game/dice';
+import { esc } from './cards';
+import type { Objective } from '../game/state';
+import { rulesOf, liveObjectives, carriedBy, distToObj, presence, objectiveValue, objectiveActions, lastTurn, CONTROL_RANGE, ACTION_RANGE } from '../game/objectives';
+import { findRoute, legsAlong, type Pt } from '../game/path';
+
+/** Ce que la figurine cherche à faire dans le scénario, comme le ferait un joueur. */
+type Plan = { kind: 'hold' | 'seize' | 'carry' | 'go' | 'fight'; o?: Objective; x?: number; z?: number; within?: number };
 
 const LS = 'tc-ai';
 export interface AiPrefs { auto: boolean; delay: number }
@@ -54,7 +61,7 @@ export class AI {
   /** L'IA joue-t-elle maintenant ? */
   ready(g: GameState): boolean {
     const side = this.aiSide(g);
-    return side != null && nextSide(g) === side && (document.getElementById('modal')?.hidden ?? true) && !this.app.pending;
+    return side != null && !g.finished && nextSide(g) === side && (document.getElementById('modal')?.hidden ?? true) && !this.app.pending;
   }
 
   private tick() {
@@ -114,11 +121,19 @@ export class AI {
       return t ? { m, s: 50 + melee - gap(g, m, t) } : null;
     }).filter(Boolean) as { m: MiniState; s: number }[];
     if (fight.length) return best(fight)!;
+    // 1 bis. Une ACTION d'objectif possible tout de suite (saisir un reliquaire).
+    const seize = mine.find(m => objectiveActions(g, { uid: m.uid, done: [], halfMove: m.down }, m).some(x => x.ok));
+    if (seize) return seize;
     // 2. Tirer
     const shoot = mine.map(m => { const s = this.shotFrom(g, m, m.x, m.z); return s ? { m, s: wScore(s.w) + (s.cover ? 0 : 2) } : null; })
       .filter(Boolean) as { m: MiniState; s: number }[];
     if (shoot.length) return best(shoot)!;
     // 3. Hors couvert face à l'ennemi
+    // Scénario : d'abord celles qui doivent aller prendre ou contester un objectif.
+    if (rulesOf(g)) {
+      const go = mine.map(m => ({ m, p: this.plan(g, m) })).filter(x => x.p.kind === 'go' || x.p.kind === 'carry');
+      if (go.length) return best(go.map(({ m, p }) => ({ m, s: -Math.hypot((p.x ?? m.x) - m.x, (p.z ?? m.z) - m.z) })))!;
+    }
     const exposed = mine.filter(m => !this.coveredAt(g, m, m.x, m.z));
     const pool = exposed.length ? exposed : mine;
     // 4. La plus proche de l'ennemi
@@ -153,7 +168,7 @@ export class AI {
   /** Ordre des cibles au corps à corps : À terre, le plus de SANG, la plus dangereuse, pas encore activée. */
   meleeRank(g: GameState, e: MiniState) {
     const p = profileOf(g, e);
-    return (e.down ? 100 : 0) + e.blood * 10 + Math.max(0, ...p.weapons.map(wScore)) + (e.activated ? 0 : 0.5);
+    return (e.down ? 100 : 0) + e.blood * 10 + Math.max(0, ...p.weapons.map(wScore)) + (e.activated ? 0 : 0.5) + this.objectiveThreat(g, e);
   }
 
   /** Meilleur tir possible depuis (x, z) : arme, cible, couvert, portée longue. */
@@ -174,7 +189,7 @@ export class AI {
         if (!s.visible) continue;
         const long = d > w.range / 2;
         // Cibles : hors couvert, la plus proche, À terre puis SANG, pas encore activée.
-        const score = wScore(w) * 2 + (s.cover ? 0 : 6) + (long ? 0 : 1) - d * 0.15 + (t.down ? 1 : 0) + t.blood * 0.3 + (t.activated ? 0 : 0.3);
+        const score = wScore(w) * 2 + (s.cover ? 0 : 6) + (long ? 0 : 1) - d * 0.15 + (t.down ? 1 : 0) + t.blood * 0.3 + (t.activated ? 0 : 0.3) + this.objectiveThreat(g, t) * 0.4;
         if (!best || score > best.score) best = { w, wi, t, cover: s.cover, long, score };
       }
     });
@@ -193,13 +208,18 @@ export class AI {
       const foe = engagedWith(g, m).sort((a, b) => this.meleeRank(g, b) - this.meleeRank(g, a))[0];
       const mine = p.melee + Math.max(0, ...p.weapons.filter(w => w.kind === 'cac').map(wScore));
       const theirs = profileOf(g, foe).melee + Math.max(0, ...profileOf(g, foe).weapons.filter(w => w.kind === 'cac').map(wScore));
-      if (prof === 'tir' && theirs > mine + 1 && await this.retreat(uid)) {
+      if ((prof === 'tir' && theirs > mine + 1 || (carriedBy(g, m) && theirs >= mine)) && await this.retreat(uid)) {
         if (active()) await this.shoot(uid, true);
         return;
       }
       await this.fight(uid);
       return;
     }
+
+    // Objectifs du scénario.
+    const plan = this.plan(g, m);
+    if (plan.kind !== 'fight' && await this.playPlan(uid, plan, prof)) return;
+    if (!active()) return;
 
     if (prof === 'assaut') {
       const t = this.chargeTarget(g, m);
@@ -280,10 +300,23 @@ export class AI {
       spendBlood: tgt.blood, spendBlessing: tgt.blessing ? 1 : 0, massacre: false, ...o,
     };
     if (tgt.blood >= (tgt.down ? 3 : 6)) { opts.massacre = true; }
-    this.setStatus(`IA : ${profileOf(g, att).name} ${w.kind === 'cac' ? 'attaque' : 'tire sur'} ${profileOf(g, tgt).name}`);
-    const { r } = await this.app.executeAttack(uid, wi, tuid, opts, true);
-    this.app.toast(`${profileOf(g, att).name} → ${profileOf(g, tgt).name} : ${r.lines[r.lines.length - 1]}`, true);
-    await this.pause();
+    const verb = w.kind === 'cac' ? 'attaque' : 'tire sur';
+    this.setStatus(`IA : ${profileOf(g, att).name} ${verb} ${profileOf(g, tgt).name}`);
+    // Ligne entre l'attaquant et sa cible, le temps de l'attaque.
+    this.app.board.showAttack(uid, tuid, `${profileOf(g, att).name} ${verb} ${profileOf(g, tgt).name} (${w.name})${opts.cover ? ' · COUVERT' : ''}${opts.longRange ? ' · portée longue' : ''}`, w.kind === 'cac');
+    await this.pause(1.2);
+    try {
+      const { r, title } = await this.app.executeAttack(uid, wi, tuid, opts, true);
+      // Fenêtre de résultat, à valider par le joueur.
+      this.app.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
+        <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
+        <p class="small">Attaque de l’IA, appliquée. Ctrl+Z pour annuler.</p>
+        <div class="row"><button class="primary" data-close>OK</button></div>`);
+      await this.app.waitModal();
+    } finally {
+      this.app.board.clearAttack();
+    }
+    await this.pause(0.4);
   }
 
   /** Charge puis Combat. */
@@ -301,6 +334,18 @@ export class AI {
       const d = Math.max(0, Math.hypot(x - t.x, z - t.z) - rm - rt);
       return (d <= 1 ? 100 - d : -d);
     }, true, { x: t.x - (t.x - m.x) / (Math.hypot(t.x - m.x, t.z - m.z) || 1) * (rm + rt + 0.02), z: t.z - (t.z - m.z) / (Math.hypot(t.x - m.x, t.z - m.z) || 1) * (rm + rt + 0.02) });
+    const reach = (x: number, z: number) => { const d = Math.max(0, Math.hypot(x - t.x, z - t.z) - rm - rt); return d <= 1 ? 100 - d : -d; };
+    // En ligne droite si ça suffit, sinon on contourne le décor.
+    if (!spot || spot.s < 99) {
+      const legs = this.routeLegs(store.g!, m, t.x, t.z, rm + rt + 0.4, max, true, reach);
+      const end = legs[legs.length - 1];
+      if (end && reach(end.x, end.z) > (spot?.s ?? -Infinity)) {
+        await this.followLegs(uid, legs);
+        const me = alive(store.g!, uid);
+        if (me && engagedWith(store.g!, me).some(e => e.uid === tuid) && store.g!.activation?.uid === uid) await this.fight(uid, true);
+        return;
+      }
+    }
     if (!spot) { await this.app.declareAction(uid, 'cancel-move'); return; }
     await this.moveTo(uid, spot.x, spot.z);
     const me = alive(store.g!, uid);
@@ -339,27 +384,171 @@ export class AI {
     return this.moveTo(uid, spot.x, spot.z);
   }
 
-  /** Déplacement (puis Course) vers l'objectif ou l'ennemi le plus proche, en finissant à couvert. */
-  async advance(uid: string, run: boolean) {
+  /** Déplacement (puis Course) vers le but, en contournant les décors et en finissant à couvert si possible. */
+  async advance(uid: string, run: boolean, target?: { x: number; z: number; within?: number }) {
     for (const kind of run ? ['deplacement', 'course'] as const : ['deplacement'] as const) {
       const g = store.g!; const m = alive(g, uid); const a = g.activation;
       if (!m || a?.uid !== uid) return;
       if (!actionState(g, a, kind).ok) continue;
-      const goal = this.goal(g, m);
+      const goal: { x: number; z: number; within?: number } | null = target ?? this.goal(g, m);
       if (!goal) return;
-      const mv = moveOf(g, m, a);
+      const stop = (goal.within ?? 1.2) + baseRadius(profileOf(g, m));
       const d0 = Math.hypot(goal.x - m.x, goal.z - m.z);
-      if (d0 < 1.2) return;
-      const spot = this.findSpot(g, m, mv, (x, z, info) => {
-        const prog = d0 - Math.hypot(goal.x - x, goal.z - z);
-        return prog + (this.coveredAt(g, m, x, z) ? 2.5 : 0) - (info.dangerous ? 5 : 0) - (info.climb ? 3 : 0) - (info.cost - Math.hypot(x - m.x, z - m.z)) * 0.3;
-      }, false, goal);
-      if (!spot || Math.hypot(spot.x - m.x, spot.z - m.z) < 0.4) return;
+      if (d0 <= stop + 0.15) return;
+      const legs = this.routeLegs(g, m, goal.x, goal.z, stop, moveOf(g, m, a), false, (x, z) =>
+        Math.min(d0 - Math.hypot(goal.x - x, goal.z - z), d0 - stop) + (this.coveredAt(g, m, x, z) ? 2.5 : 0));
+      const end = legs[legs.length - 1];
+      if (!end || Math.hypot(end.x - m.x, end.z - m.z) < 0.4) return;
       await this.app.declareAction(uid, kind);
       const aa = store.g!.activation;
       if (aa?.uid !== uid || !aa.pending) return; // Course ratée
-      if (!(await this.moveTo(uid, spot.x, spot.z))) return;
+      if (!(await this.followLegs(uid, legs))) return;
       await this.pause(0.5);
+    }
+  }
+
+  /** Chemin vers (gx, gz) découpé en segments légaux dans `budget`, avec le meilleur point d'arrêt. */
+  routeLegs(g: GameState, m: MiniState, gx: number, gz: number, stop: number, budget: number, charge: boolean, score: (x: number, z: number) => number): Pt[] {
+    const path = findRoute(g, m, gx, gz, stop, charge);
+    return path ? legsAlong(g, m, path, budget, charge, score) : [];
+  }
+
+  /** Joue un mouvement déclaré segment par segment (le dernier termine le mouvement). */
+  async followLegs(uid: string, legs: Pt[]): Promise<boolean> {
+    for (const [i, q] of legs.entries()) {
+      const me = alive(store.g!, uid); if (!me) return false;
+      await this.app.board.animateMini(uid, q.x, q.z, 300 + Math.hypot(q.x - me.x, q.z - me.z) * 65);
+      const ok = await this.app.performMove(uid, q.x, q.z, undefined, i === legs.length - 1);
+      const a = store.g?.activation;
+      if (!ok) {
+        if (a?.uid === uid && a.pending) { if (a.pending.used) this.app.settleMove(); else await this.app.declareAction(uid, 'cancel-move'); }
+        await this.pause(0.4);
+        return false;
+      }
+      if (a?.uid !== uid || !a.pending) break;
+    }
+    await this.pause(0.5);
+    return true;
+  }
+
+  // ------------------------------------------------------------ scénario
+  /** Menace d'un ennemi pour les objectifs : porteur de reliquaire, ou présent sur un objectif. */
+  objectiveThreat(g: GameState, e: MiniState): number {
+    if (!rulesOf(g)) return 0;
+    if (carriedBy(g, e)) return 30;
+    return liveObjectives(g).some(o => !o.carrier && distToObj(g, e, o) <= CONTROL_RANGE) ? 3 : 0;
+  }
+
+  /** Rôle de la figurine dans le scénario. */
+  plan(g: GameState, m: MiniState): Plan {
+    const rules = rulesOf(g);
+    if (!rules) return { kind: 'fight' };
+    const side = m.side;
+    const friends = g.minis.filter(f => f.side === side && f.uid !== m.uid && !f.ooa && !f.down);
+    if (rules === 'reliques') {
+      const held = carriedBy(g, m);
+      if (held) return { kind: 'carry', o: held, x: m.x, z: side === 0 ? TABLE_SIZE - 2 : 2, within: 0.5 };
+      const free = liveObjectives(g).filter(o => !o.carrier);
+      const best = free.map(o => {
+        const d = distToObj(g, m, o);
+        const rivals = friends.filter(f => !carriedBy(g, f) && distToObj(g, f, o) < d - 0.5).length;
+        return { o, d, s: objectiveValue(g, o, side) * 3 - d * 0.35 - rivals * 5 };
+      }).sort((a, b) => b.s - a.s)[0];
+      if (best && best.s > -7) return { kind: best.d <= ACTION_RANGE ? 'seize' : 'go', o: best.o, x: best.o.x, z: best.o.z, within: ACTION_RANGE - 0.25 };
+      return { kind: 'fight' };
+    }
+    const last = !!lastTurn(g) && g.turn >= lastTurn(g);
+    const count = (o: Objective) => { const pr = presence(g, o); return { mine: pr[side], theirs: pr[1 - side] }; };
+    // Je tiens un objectif que mon départ ferait perdre : je reste.
+    for (const o of liveObjectives(g)) {
+      if (distToObj(g, m, o) > CONTROL_RANGE) continue;
+      const { mine, theirs } = count(o);
+      if (mine - 1 <= theirs) return { kind: 'hold', o, x: o.x, z: o.z, within: CONTROL_RANGE - 0.4 };
+    }
+    let best: { o: Objective; s: number } | null = null;
+    for (const o of liveObjectives(g)) {
+      const { mine, theirs } = count(o);
+      const d = distToObj(g, m, o);
+      const incoming = friends.filter(f => distToObj(g, f, o) > CONTROL_RANGE && distToObj(g, f, o) < d).length;
+      const short = theirs - mine + 1 - incoming;
+      const s = objectiveValue(g, o, side) * (short > 0 ? 2 : 0.3) - d * (last ? 0.1 : 0.22);
+      if (!best || s > best.s) best = { o, s };
+    }
+    if (best && best.s > -2) return { kind: 'go', o: best.o, x: best.o.x, z: best.o.z, within: CONTROL_RANGE - 0.4 };
+    return { kind: 'fight' };
+  }
+
+  /** Joue le rôle de scénario. Renvoie false pour laisser l'arbre de profil continuer. */
+  async playPlan(uid: string, plan: Plan, prof: AutomaProfile): Promise<boolean> {
+    const active = () => store.g?.activation?.uid === uid && !!alive(store.g, uid);
+    const me = () => alive(store.g!, uid)!;
+    const o = plan.o!;
+    const target = { x: plan.x!, z: plan.z!, within: plan.within };
+    const canShootThenMove = () => { const s = this.shotFrom(store.g!, me(), me().x, me().z, store.g!.activation); return s && !hasKw(s.w, 'LOURD') && !hasKw(s.w, 'RECHARGEMENT') ? s : null; };
+    switch (plan.kind) {
+      case 'seize':
+        await this.seize(uid, o);
+        if (active()) await this.carryMove(uid, false);
+        return true;
+      case 'carry':
+        if (prof !== 'assaut' && canShootThenMove()) await this.shoot(uid, false);
+        if (active()) await this.carryMove(uid, true);
+        return true;
+      case 'go': {
+        const g = store.g!;
+        // Un ennemi tout près, sur le chemin ou sur l'objectif : on le charge.
+        const t = prof !== 'tir' ? this.chargeTarget(g, me(), g.activation) : null;
+        if (t && (gap(g, me(), t) <= 4 || distToObj(g, t, o) <= CONTROL_RANGE + 1)) { await this.charge(uid, t.uid); return true; }
+        if (prof !== 'assaut' && canShootThenMove()) await this.shoot(uid, false);
+        if (!active()) return true;
+        await this.advance(uid, prof === 'assaut' || !store.g!.activation!.done.includes('tir'), target);
+        if (active() && rulesOf(store.g!) === 'reliques') await this.seize(uid, o);
+        if (active() && prof !== 'assaut' && !store.g!.activation!.done.includes('tir')) await this.shoot(uid, true);
+        return true;
+      }
+      case 'hold': {
+        const g = store.g!;
+        const t = prof !== 'tir' ? this.chargeTarget(g, me(), g.activation) : null;
+        if (t && distToObj(g, t, o) <= CONTROL_RANGE + 2) { await this.charge(uid, t.uid); return true; }
+        if (prof !== 'assaut' && this.shotFrom(g, me(), me().x, me().z, g.activation)) { await this.shoot(uid, false); return true; }
+        // Rester sur l'objectif, à couvert si possible.
+        if (!this.coveredAt(g, me(), me().x, me().z) && actionState(g, g.activation!, 'deplacement').ok) {
+          const m0 = me();
+          const spot = this.findSpot(g, m0, moveOf(g, m0, g.activation), (x, z) => (distToObj(g, m0, o, x, z) <= CONTROL_RANGE - 0.2 ? 10 : -100) + (this.coveredAt(g, m0, x, z) ? 5 : 0) - Math.hypot(x - m0.x, z - m0.z) * 0.1, false);
+          if (spot && spot.s > 14 && Math.hypot(spot.x - m0.x, spot.z - m0.z) > 0.4) { await this.app.declareAction(uid, 'deplacement'); await this.moveTo(uid, spot.x, spot.z); }
+        }
+        if (active() && prof !== 'assaut') await this.shoot(uid, true);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** ACTION : saisir le reliquaire s'il est à portée. */
+  async seize(uid: string, o: Objective) {
+    const g = store.g!; const m = alive(g, uid); if (!m || g.activation?.uid !== uid) return;
+    const act = objectiveActions(g, g.activation, m).find(x => x.obj === o.id && x.ok);
+    if (!act) return;
+    this.setStatus(`IA : ${profileOf(g, m).name} saisit ${o.label}`);
+    await this.app.objectiveAction(uid, act.key);
+    await this.pause();
+  }
+
+  /** Le porteur rentre vers son bord, à couvert et loin des ennemis. */
+  async carryMove(uid: string, run: boolean) {
+    for (const kind of run ? ['deplacement', 'course'] as const : ['deplacement'] as const) {
+      const g = store.g!; const m = alive(g, uid); const a = g.activation;
+      if (!m || a?.uid !== uid || !actionState(g, a, kind).ok) continue;
+      if (kind === 'course' && this.nearestEnemyDist(g, m) > 10) return;
+      const homeZ = m.side === 0 ? TABLE_SIZE - 2 : 2;
+      const legs = this.routeLegs(g, m, m.x, homeZ, 1, moveOf(g, m, a), false, (x, z) =>
+        (Math.abs(m.z - homeZ) - Math.abs(z - homeZ)) * 0.6 + (this.coveredAt(g, m, x, z) ? 4 : 0) + Math.min(8, this.nearestDistAt(g, m, x, z)) * 0.5);
+      const end = legs[legs.length - 1];
+      if (!end || Math.hypot(end.x - m.x, end.z - m.z) < 0.4) return;
+      await this.app.declareAction(uid, kind);
+      const aa = store.g!.activation;
+      if (aa?.uid !== uid || !aa.pending) return;
+      if (!(await this.followLegs(uid, legs))) return;
     }
   }
 
@@ -373,7 +562,7 @@ export class AI {
 
   private async moveTo(uid: string, x: number, z: number): Promise<boolean> {
     await this.app.board.animateMini(uid, x, z, 350 + Math.hypot(x - (alive(store.g!, uid)?.x ?? x), z - (alive(store.g!, uid)?.z ?? z)) * 70);
-    const ok = await this.app.performMove(uid, x, z);
+    const ok = await this.app.performMove(uid, x, z, undefined, true);
     if (!ok && store.g?.activation?.uid === uid && store.g.activation.pending) await this.app.declareAction(uid, 'cancel-move');
     await this.pause(0.6);
     return ok;

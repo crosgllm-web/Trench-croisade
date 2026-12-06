@@ -139,7 +139,7 @@ export function inFootprint(t: TerrainPiece, x: number, z: number, pad = 0): boo
 }
 
 /** Distance horizontale d'un point à un volume (0 s'il est dedans). */
-function distToVol(t: TerrainPiece, v: Vol, x: number, z: number) {
+export function distToVol(t: TerrainPiece, v: Vol, x: number, z: number) {
   const p = toLocal(t, x, z);
   const dx = Math.max(0, Math.abs(p.x - v.cx) - v.hx), dz = Math.max(0, Math.abs(p.z - v.cz) - v.hz);
   return Math.hypot(dx, dz);

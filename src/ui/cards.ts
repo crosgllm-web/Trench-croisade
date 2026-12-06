@@ -40,6 +40,7 @@ export function unitCard(g: GameState, m: MiniState, full: boolean, o: CardOptio
       </div>
       <div class="cost">${p.cost != null ? `${p.cost}<small> ducats</small>` : ''}${p.costGlory ? `<br>${p.costGlory}<small> gloire</small>` : ''}</div>
     </header>
+    ${m.blood || m.blessing || m.down || m.ooa ? `<div class="vitals">${m.ooa ? '<span class="pill st bad">Hors de combat</span>' : m.down ? '<span class="pill st">À terre</span>' : ''}${m.blood ? `<span class="pill blood" title="MARQUEURS SANG : +1 DÉ BLESSURE chacun contre elle">${m.blood} Sang${m.blood >= (m.down ? 3 : 6) ? ' · massacre possible' : ''}</span>` : ''}${m.blessing ? `<span class="pill bless" title="MARQUEURS BÉNÉDICTION : −1 DÉ BLESSURE chacun">${m.blessing} Bénédiction${m.blessing > 1 ? 's' : ''}</span>` : ''}</div>` : ''}
     <div class="stats">
       <div><span>Mouvement</span><b>${p.move}”</b></div>
       <div><span>Tir</span><b>${dice(p.ranged)}</b></div>

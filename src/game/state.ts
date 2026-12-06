@@ -26,7 +26,7 @@ export interface MiniState {
 }
 
 export interface SideState { warband: Warband; control: Control; shaken: boolean }
-export interface Objective { id: string; x: number; z: number; label: string }
+export interface Objective { id: string; x: number; z: number; label: string; /** Figurine qui le porte (reliquaire). */ carrier?: string; /** Retiré de la table. */ gone?: boolean }
 export interface LogEntry { t: number; turn: number; text: string; kind?: 'info' | 'jet' | 'capacite' | 'combat' | 'tour' }
 
 export interface GameState {
@@ -50,6 +50,12 @@ export interface GameState {
   /** Camp de la dernière figurine activée (activations alternées). */
   lastSide?: 0 | 1 | null;
   camera?: { pos: [number, number, number]; target: [number, number, number] };
+  /** Points de victoire de chaque camp. */
+  vp?: [number, number];
+  /** Objectif prioritaire secret de chaque camp (scénario XI). */
+  secret?: [string | null, string | null];
+  /** La partie est terminée (dernier tour du scénario joué). */
+  finished?: boolean;
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -65,8 +71,12 @@ export function newGame(a: Warband, b: Warband, scenarioId = 'libre', control: C
       { warband: structuredClone(b), control, shaken: false },
     ],
     minis: [], objectives: (sc.objectives ?? []).map(o => ({ id: uid(), x: o.x, z: o.z, label: o.label ?? 'Objectif' })),
-    log: [],
+    log: [], vp: [0, 0],
   };
+  if (sc.id === 's11' && g.objectives.length) {
+    const pick = () => g.objectives[Math.floor(Math.random() * g.objectives.length)].id;
+    g.secret = [pick(), pick()];
+  }
   ([0, 1] as const).forEach(side => {
     const units = g.sides[side].warband.units;
     // Déploiement par défaut : en lignes centrées dans sa zone (côté 0 en bas, côté 1 en haut), socles espacés de ½”.

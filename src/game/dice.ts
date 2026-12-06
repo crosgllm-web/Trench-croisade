@@ -1,4 +1,5 @@
 import type { GameState, MiniState } from './state';
+import { dropRelics } from './objectives';
 import { profileOf } from './state';
 import type { Weapon } from '../data/types';
 
@@ -127,6 +128,7 @@ export function applyInjury(g: GameState, tgt: MiniState, r: AttackResult, spent
       break;
   }
   tgt.blood = Math.min(6, tgt.blood + blood);
+  dropRelics(g);
 }
 
 export const fmt = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');

@@ -107,7 +107,11 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--serif); }
 .mini-label { font-family: var(--cond); font-size: 12px; background: rgba(20,16,12,.82); border: 1px solid var(--c); border-radius: 4px; padding: 1px 6px; white-space: nowrap; opacity: 0; transition: opacity .15s; }
 .mini-label.show { opacity: 1; }
 .mini-label span { margin-left: 6px; color: var(--ink2); }
-.obj-label { font-family: var(--cond); font-size: 11px; color: #e8d9a8; text-shadow: 0 1px 2px #000; }
+.obj-label { font-family: var(--cond); font-size: 11px; color: #e8d9a8; text-shadow: 0 1px 2px #000; border-bottom: 2px solid var(--c, transparent); padding: 0 2px; }
+.vp { font-weight: 600; color: #e7d48c; }
+.objacts { margin-top: 6px; }
+.objacts h5 { margin: 4px 0; font-size: 12px; color: #c9b37a; }
+.pend .small { display: block; margin: 2px 0 4px; }
 .measure-label { font-family: var(--cond); font-weight: 700; font-size: 14px; background: rgba(10,10,10,.85); color: #fff; border: 1px solid var(--blue); border-radius: 4px; padding: 1px 7px; white-space: nowrap; }
 .measure-label.small { font-size: 11px; font-weight: 400; padding: 0 5px; }
 
@@ -202,3 +206,9 @@ details.free summary { cursor: pointer; font-family: var(--cond); font-size: 12.
 .ai-box { border: 1px solid #f2d27a44; border-radius: 6px; padding: 8px; margin-bottom: 10px; }
 .ai-box label { display: flex; gap: 6px; align-items: center; font-size: 12px; margin: 4px 0; }
 .automa details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
+
+.card .vitals { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+.card .pill { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #3a332a; color: #e8dfca; }
+.card .pill.blood { background: #7a1414; color: #ffd9d0; }
+.card .pill.bless { background: #6e5714; color: #fff0b8; }
+.card .pill.st.bad { background: #3a0f0f; color: #ff9a8a; }

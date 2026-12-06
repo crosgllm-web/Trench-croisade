@@ -22,7 +22,7 @@ export interface Activation {
   /** Relevée en début d'activation : Mouvement (et bonus de charge) divisé par 2. */
   halfMove: boolean;
   /** Déplacement déclaré, en attente : la figurine doit être déplacée. */
-  pending?: { kind: MoveAction; max: number; target?: string };
+  pending?: { kind: MoveAction; max: number; target?: string; /** Distance déjà comptée (mouvement en plusieurs segments). */ used?: number; /** Points de passage déjà atteints, départ compris. */ path?: { x: number; z: number }[] };
   /** A tiré avec une arme sans ASSAUT : plus de Charge ni de Combat. */
   shotNoAssault?: boolean;
   /** A tiré avec une arme LOURD : plus de mouvement. */

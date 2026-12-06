@@ -10,11 +10,12 @@ import { buildTerrain, outline } from './terrain3d';
 import { activationToken, TOKEN_RADIUS } from './tokens';
 import { diceThemeFor } from './dice3d';
 import { sight, pathInfo, placementError, crossesEnemy, TERRAIN } from '../game/terrain';
+import { controller, objPos, CONTROL_RANGE } from '../game/objectives';
 
 export type Tool = 'select' | 'measure' | 'target';
 export type MoveKind = 'deplacement' | 'course' | 'charge' | 'repli' | 'libre';
 /** Déplacement déclaré : la figurine peut être déplacée de `max` pouces au plus (centre à centre). */
-export interface MoveMode { uid: string; kind: MoveKind; max: number; label: string }
+export interface MoveMode { uid: string; kind: MoveKind; max: number; label: string; /** Points déjà parcourus (segments précédents). */ path?: { x: number; z: number }[] }
 
 interface MiniView {
   root: THREE.Group;      // position/rotation sur la table
@@ -323,11 +324,25 @@ export class Board {
         v.add(disc, ico);
         const el = document.createElement('div'); el.className = 'obj-label';
         const lab = new CSS2DObject(el); lab.position.y = 1.2; v.add(lab);
+        // Zone de contrôle : socle à 3” ou moins du centre du marqueur.
+        const ring = new THREE.Mesh(new THREE.RingGeometry(CONTROL_RANGE - 0.05, CONTROL_RANGE + 0.05, 64), new THREE.MeshBasicMaterial({ color: '#c9b37a', transparent: true, opacity: 0.35, depthWrite: false }));
+        ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.userData.ring = true; v.add(ring);
         this.scene.add(v);
         this.objViews.set(o.id, v);
       }
-      v.position.set(o.x, 0, o.z);
-      (v.children[2] as CSS2DObject).element.textContent = o.label;
+      const pos = objPos(g, o);
+      v.visible = !o.gone;
+      v.position.set(pos.x, o.carrier ? 1.4 : 0, pos.z);
+      const ctl = controller(g, o);
+      const col = ctl == null ? '#c9b37a' : g.sides[ctl].warband.color;
+      ((v.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(col);
+      const ring = v.children[3] as THREE.Mesh;
+      ring.visible = !o.carrier;
+      (ring.material as THREE.MeshBasicMaterial).color.set(col);
+      (v.children[0] as THREE.Mesh).visible = !o.carrier;
+      const el = (v.children[2] as CSS2DObject).element;
+      el.textContent = o.label + (o.carrier ? ' (porté)' : ctl != null ? ` · ${g.sides[ctl].warband.name}` : '');
+      el.style.setProperty('--c', col);
     }
     for (const [id, v] of this.objViews) if (!alive.has(id)) {
       this.scene.remove(v); (v.children[2] as CSS2DObject).element.remove(); this.objViews.delete(id);
@@ -417,7 +432,15 @@ export class Board {
     clearGroup(this.overlay);
     if (!mm || !this.g) return;
     const m = this.g.minis.find(x => x.uid === mm.uid); if (!m) return;
-    this.overlay.add(circle(m.x, m.z, mm.max, mm.kind === 'charge' ? '#e05a4a' : '#e7d48c', `${mm.label} ${fmtIn(mm.max)} : fais glisser la figurine`, true));
+    this.overlay.add(circle(m.x, m.z, mm.max, mm.kind === 'charge' ? '#e05a4a' : '#e7d48c', `${mm.label} : ${fmtIn(mm.max)}${mm.path ? ' restants' : ''} : fais glisser la figurine`, true));
+    this.drawPath(mm.path, m.x, m.z);
+  }
+
+  /** Trajet déjà parcouru pendant ce mouvement (segments successifs). */
+  private drawPath(path: { x: number; z: number }[] | undefined, x: number, z: number) {
+    if (!path?.length) return;
+    const pts = [...path, { x, z }];
+    for (let i = 1; i < pts.length; i++) this.overlay.add(line(new THREE.Vector3(pts[i - 1].x, 0.06, pts[i - 1].z), new THREE.Vector3(pts[i].x, 0.06, pts[i].z), '#8fb0c8'));
   }
 
   /** Affiche des cercles de portée (en pouces, mesurés depuis le bord du socle). */
@@ -602,7 +625,8 @@ export class Board {
     clearGroup(this.overlay);
     const armed = this.drag?.max != null && this.moveMode?.uid === uid ? this.moveMode : null;
     const mv = armed ? armed.max : m.down ? p.move / 2 : p.move;
-    this.overlay.add(circle(m.x, m.z, mv, armed?.kind === 'charge' ? '#e05a4a' : '#e7d48c', armed ? `${armed.label} ${fmtIn(mv)}` : `${fmtIn(mv)} mouvement (placement libre)`, true));
+    this.overlay.add(circle(m.x, m.z, mv, armed?.kind === 'charge' ? '#e05a4a' : '#e7d48c', armed ? `${armed.label} ${fmtIn(mv)}${armed.path ? ' restants' : ''}` : `${fmtIn(mv)} mouvement (placement libre)`, true));
+    if (armed) this.drawPath(armed.path, m.x, m.z);
     const d = Math.hypot(x - m.x, z - m.z);
     const fly = (p.keywords ?? []).some(k => /^VOL/.test(k));
     const info = armed && !fly ? pathInfo(g, m.x, m.z, x, z, baseRadius(p)) : null;
@@ -652,6 +676,28 @@ export class Board {
     this.scene.remove(this.measure.line, this.measure.label);
     this.measure.label.element.remove();
     this.measure = null;
+  }
+
+  /** Ligne d'attaque de l'IA : du tireur (ou de l'attaquant) à sa cible. */
+  private attackLine = new THREE.Group();
+  showAttack(aUid: string, tUid: string, text: string, melee: boolean) {
+    this.clearAttack();
+    if (!this.g) return;
+    const a = this.g.minis.find(m => m.uid === aUid), b = this.g.minis.find(m => m.uid === tUid);
+    if (!a || !b) return;
+    const col = melee ? '#e0904a' : '#e05a4a';
+    const pa = new THREE.Vector3(a.x, 0.9, a.z), pb = new THREE.Vector3(b.x, 0.9, b.z);
+    this.attackLine.add(line(pa, pb, col));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(baseRadius(profileOf(this.g, b)) + 0.08, baseRadius(profileOf(this.g, b)) + 0.22, 40), new THREE.MeshBasicMaterial({ color: col, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(b.x, 0.04, b.z);
+    this.attackLine.add(ring);
+    this.attackLine.add(tag(pa.clone().add(pb).multiplyScalar(0.5).setY(1.6), text, col));
+    this.scene.add(this.attackLine);
+  }
+  clearAttack() {
+    this.scene.remove(this.attackLine);
+    this.attackLine.traverse(o => { if (o instanceof CSS2DObject) o.element.remove(); });
+    this.attackLine = new THREE.Group();
   }
 
   /** Quand une figurine est sélectionnée et qu'on en survole une autre : distance socle à socle. */

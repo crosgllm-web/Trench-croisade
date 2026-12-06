@@ -12,6 +12,7 @@ import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, ha
 import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
+import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary } from '../game/objectives';
 import type { Warband } from '../data/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -68,7 +69,7 @@ export class App {
   render(g: GameState) {
     this.board.sync(g);
     const pend = g.activation?.pending;
-    this.board.armMove(pend ? { uid: g.activation!.uid, kind: pend.kind, max: pend.max, label: MOVE_LABEL[pend.kind] } : null);
+    this.board.armMove(pend ? { uid: g.activation!.uid, kind: pend.kind, max: pend.max - (pend.used ?? 0), label: MOVE_LABEL[pend.kind], path: pend.path } : null);
     const act = g.activation ? g.minis.find(m => m.uid === g.activation!.uid) : undefined;
     $('#active').innerHTML = act ? `Activation : <b>${esc(profileOf(g, act).name)}</b>` : '';
     const sc = SCENARIOS.find(s => s.id === g.scenarioId)!;
@@ -76,6 +77,9 @@ export class App {
     $('#scenario').textContent = `${sc.num !== '—' ? sc.num + ' · ' : ''}${sc.name}${sc.page ? ` (p. ${sc.page})` : ''}`;
     $('#scenario').title = sc.summary ?? '';
     $('#turn').textContent = String(g.turn);
+    $('#vp').textContent = vpSummary(g);
+    const sec = g.secret ? ([0, 1] as const).filter(s => g.sides[s].control !== 'automa').map(s => `${g.sides[s].warband.name} : ${g.objectives.find(o => o.id === g.secret![s])?.label ?? '?'}`) : [];
+    $('#vp').title = sec.length ? `Objectif prioritaire secret (+3 PV en fin de partie s’il est contrôlé) — ${sec.join(' · ')}` : 'Points de victoire';
     $<HTMLSelectElement>('#phase').value = g.phase;
     $('#initiative').textContent = g.initiative == null ? '—' : g.sides[g.initiative].warband.name;
     this.renderList(g);
@@ -224,12 +228,16 @@ export class App {
     }, dist > 0.05 ? `${name} est placée librement (${fmtIn(dist)}).` : undefined);
   }
 
-  /** Termine le mouvement déclaré : terrain difficile, escalade, terrain dangereux, fin de charge. Renvoie false si refusé ou raté. */
-  async performMove(uid: string, x: number, z: number, rot?: number): Promise<boolean> {
+  /**
+   * Un segment du mouvement déclaré, de la position actuelle jusqu'à (x, z) en ligne droite : terrain difficile,
+   * escalade, terrain dangereux. Le mouvement reste ouvert tant qu'il reste de la distance (on peut zigzaguer
+   * pour contourner un décor) ; `finish` le termine. Renvoie false si refusé ou raté.
+   */
+  async performMove(uid: string, x: number, z: number, rot?: number, finish = false): Promise<boolean> {
     const g = store.g!; const a = g.activation; const m = g.minis.find(q => q.uid === uid)!;
     if (!a || a.uid !== uid || !a.pending) return false;
     const p = profileOf(g, m), name = p.name, dist = Math.hypot(x - m.x, z - m.z);
-    const refuse = (msg: string) => { this.toast(msg); store.emit(); return false; };
+    const refuse = (msg: string) => { if (!this.aiBusy) this.toast(msg); store.emit(); return false; };
     const err = checkMoveEnd(g, a, m, x, z) ?? placementError(g, { ...m, rot: rot ?? m.rot }, x, z);
     if (err) return refuse(err);
     const thru = crossesEnemy(g, m, x, z);
@@ -240,9 +248,10 @@ export class App {
     }
     const fly = (p.keywords ?? []).some(k => /^VOL\b/.test(k));
     const info: PathInfo = fly ? { cost: dist } : pathInfo(g, m.x, m.z, x, z, baseRadius(p));
-    if (info.impassable) return refuse(`${TERRAIN[info.impassable.kind].label} : TERRAIN INFRANCHISSABLE, contourne-le.`);
+    if (info.impassable) return refuse(`${TERRAIN[info.impassable.kind].label} : TERRAIN INFRANCHISSABLE, contourne-le en plusieurs segments.`);
     const { kind, target, max } = a.pending;
-    if (info.cost > max + 0.05) return refuse(`Ce trajet compte ${fmtIn(info.cost)} (terrain difficile ou escalade) pour ${fmtIn(max)} autorisés.`);
+    const used = a.pending.used ?? 0, left = max - used;
+    if (info.cost > left + 0.05) return refuse(`Ce segment compte ${fmtIn(info.cost)}${info.cost > dist + 0.05 ? ' (terrain difficile ou escalade)' : ''} : il reste ${fmtIn(left)}.`);
     const notes: string[] = [];
     if (info.cost > dist + 0.05) notes.push(`compte ${fmtIn(info.cost)}`);
     if (fly) notes.push('VOL : ignore le terrain');
@@ -252,7 +261,7 @@ export class App {
       await this.dice.roll([diceGroup(r, `${name} escalade : jet risqué`, th)]);
       if (!ok) {
         store.commit(gg => { const aa = gg.activation!; if (!aa.done.includes(kind)) aa.done.push(kind); aa.pending = undefined; },
-          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} tente d’escalader (${TERRAIN[info.climb.kind].label.toLowerCase()}) : ${diceText(r)} → échec, elle ne bouge pas.` });
+          { t: Date.now(), turn: g.turn, kind: 'jet', text: `${name} tente d’escalader (${TERRAIN[info.climb.kind].label.toLowerCase()}) : ${diceText(r)} → échec, elle reste au pied.` });
         this.endActivation('escalade ratée');
         this.toast(`Escalade ratée (${r.total}) : fin d’activation.`);
         return false;
@@ -270,21 +279,37 @@ export class App {
         notes.push(`terrain dangereux : échec (${r.total}). ${hurt.lines[0]}`);
       }
     }
-    if (kind === 'charge' && target) {
-      const t = g.minis.find(q => q.uid === target)!;
-      notes.push(gap(g, m, t, x, z) <= 1 + 1e-6 ? `charge réussie, au contact de ${profileOf(g, t).name}` : 'charge ratée, la cible n’est pas atteinte');
-    }
+    const total = used + info.cost;
+    const tgt = kind === 'charge' && target ? g.minis.find(q => q.uid === target) : undefined;
+    const reached = !!tgt && gap(g, m, tgt, x, z) <= 1 + 1e-6;
+    const over = finish || !!hurt || max - total < 0.1 || reached;
+    if (tgt && over) notes.push(reached ? `charge réussie, au contact de ${profileOf(g, tgt).name}` : 'charge ratée, la cible n’est pas atteinte');
+    const from = { x: m.x, z: m.z }, start = a.pending.path?.[0] ?? from;
     store.commit(gg => {
       const q = gg.minis.find(v => v.uid === uid)!;
-      if (rot == null) rot = Math.atan2(q.x - x, q.z - z);
+      if (rot == null || Math.abs(rot - q.rot) < 1e-9) rot = Math.atan2(q.x - x, q.z - z);
       q.x = x; q.z = z; q.rot = rot;
       const aa = gg.activation!;
-      if (!aa.done.includes(kind)) aa.done.push(kind);
-      aa.pending = undefined;
+      if (over) { if (!aa.done.includes(kind)) aa.done.push(kind); aa.pending = undefined; }
+      else aa.pending = { ...aa.pending!, used: total, path: [...(aa.pending!.path ?? [from]), { x, z }] };
       if (hurt) { applyInjury(gg, q, hurt, 0, 0); q.activated = true; gg.activation = null; }
-    }, { t: Date.now(), turn: g.turn, kind: hurt ? 'jet' : undefined, text: `${name} : ${MOVE_LABEL[kind]} de ${fmtIn(dist)}${notes.length ? ' : ' + notes.join(' ; ') : ''}.${hurt ? ' Fin d’activation.' : ''}` });
+    }, { t: Date.now(), turn: g.turn, kind: hurt ? 'jet' : undefined, text: over
+      ? `${name} : ${MOVE_LABEL[kind]} ${used ? `terminé, ${fmtIn(total)} comptés en ${(a.pending.path?.length ?? 1)} segments (à ${fmtIn(Math.hypot(x - start.x, z - start.z))} du départ)` : `de ${fmtIn(dist)}`}${notes.length ? ' : ' + notes.join(' ; ') : ''}.${hurt ? ' Fin d’activation.' : ''}`
+      : `${name} : ${MOVE_LABEL[kind]}, segment de ${fmtIn(dist)}, reste ${fmtIn(max - total)}${notes.length ? ' : ' + notes.join(' ; ') : ''}.` });
     if (hurt) this.toast(`Terrain dangereux : ${injuryLabel(hurt.injuryTotal!)}, fin d’activation.`);
+    else if (!over && !this.aiBusy) this.toast(`Reste ${fmtIn(max - total)} : fais glisser à nouveau (zigzag), ou « Terminer le mouvement ».`);
     return !hurt;
+  }
+
+  /** Clôt un mouvement commencé en plusieurs segments (avant une autre ACTION ou la fin d'activation). */
+  settleMove() {
+    const g = store.g; const a = g?.activation; const pend = a?.pending;
+    if (!g || !a || !pend || !(pend.used ?? 0)) return;
+    const m = g.minis.find(x => x.uid === a.uid)!; const name = profileOf(g, m).name;
+    const tgt = pend.kind === 'charge' && pend.target ? g.minis.find(q => q.uid === pend.target) : undefined;
+    const reached = !!tgt && gap(g, m, tgt) <= 1 + 1e-6;
+    store.commit(gg => { const aa = gg.activation!; if (!aa.done.includes(pend.kind)) aa.done.push(pend.kind); aa.pending = undefined; },
+      `${name} : ${MOVE_LABEL[pend.kind]} terminé, ${fmtIn(pend.used!)} comptés${tgt ? (reached ? ', au contact' : ' : charge ratée') : ''}.`);
   }
 
   // --------------------------------------------------------------- activation
@@ -335,19 +360,24 @@ export class App {
     };
     const prev = g.activation && !active ? g.minis.find(x => x.uid === g.activation!.uid) : undefined;
     const pend = active ? a.pending : undefined;
-    const done = a.done.map(k => k.startsWith('cap:') ? k.slice(4) : k === 'tir' ? 'Tir' : k === 'combat' ? 'Combat' : MOVE_LABEL[k as 'course']).join(', ');
+    const done = a.done.map(k => k.startsWith('cap:') ? k.slice(4) : k === 'tir' ? 'Tir' : k === 'combat' ? 'Combat' : k === 'obj' ? 'Objectif' : MOVE_LABEL[k as 'course']).join(', ');
+    const oacts = objectiveActions(g, a, m), held = carriedBy(g, m);
+    const objHtml = oacts.length || held ? `<div class="objacts"><h5>Objectif du scénario</h5>${held ? `<p class="small">Porte <b>${esc(held.label)}</b> (le lâche si elle tombe À terre).</p>` : ''}
+      <div class="actgrid">${oacts.map(o => `<button class="act" data-objact="${esc(o.key)}" ${o.ok ? '' : 'disabled'} title="${esc(o.why ?? o.hint)}"><b>${esc(o.label)}</b><small>${esc(o.ok ? o.hint : o.why ?? '')}</small></button>`).join('')}</div></div>` : '';
     const actions = `<section class="actions ${active ? 'live' : ''}">
       <h4>${active ? 'Activation en cours' : 'Actions'}${a.halfMove ? ' · <em>relevée : Mouvement réduit de moitié</em>' : ''}</h4>
       ${!active ? `<p class="small">Choisir une ACTION active cette figurine${prev ? ` (et termine celle de ${esc(profileOf(g, prev).name)})` : ''}.</p>` : ''}
-      ${pend ? `<div class="pend"><b>${MOVE_LABEL[pend.kind]} : fais glisser la figurine (${fmtIn(pend.max)} au plus).</b>
-          <button class="sm ghost" data-act="cancel-move">${pend.kind === 'deplacement' || pend.kind === 'repli' ? 'Annuler' : 'Renoncer au mouvement'}</button></div>` : `
+      ${pend ? `<div class="pend"><b>${MOVE_LABEL[pend.kind]} : fais glisser la figurine (${pend.used ? `reste ${fmtIn(pend.max - pend.used)}` : `${fmtIn(pend.max)} au plus`}).</b>
+          <span class="small">Plusieurs segments possibles : glisse, relâche, puis repars pour contourner un décor.</span>
+          ${pend.used ? '<button class="sm primary" data-act="finish-move">Terminer le mouvement</button>' : `<button class="sm ghost" data-act="cancel-move">${pend.kind === 'deplacement' || pend.kind === 'repli' ? 'Annuler' : 'Renoncer au mouvement'}</button>`}</div>` : `
       <div class="actgrid">
         ${btn('deplacement', 'Déplacement', `${fmtIn(mv)}`)}
         ${btn('course', 'Course', `jet risqué, puis ${fmtIn(mv)}`)}
         ${btn('charge', 'Charge', `${fmtIn(mv)} + d6 (12” max)`)}
         ${btn('repli', 'Repli', `${fmtIn(mv)}, finir à plus de 1”`)}
       </div>
-      <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois.</p>`}
+      <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois.</p>
+      ${objHtml}`}
       ${active ? `<div class="row">${done ? `<span class="small">Fait : ${esc(done)}</span>` : ''}<button class="sm primary" data-act="end">Fin d’activation</button></div>
         ${g.sides[1 - m.side].control === 'automa' ? '<p class="small">L’IA joue dès que tu termines l’activation.</p>' : ''}` : ''}
     </section>`;
@@ -395,13 +425,14 @@ export class App {
   }
 
   endActivation(reason?: string) {
+    this.settleMove();
     const g = store.g!; const a = g.activation; if (!a) return;
     const name = profileOf(g, g.minis.find(x => x.uid === a.uid)!).name;
     store.commit(gg => { const q = gg.minis.find(x => x.uid === a.uid); if (q) q.activated = true; gg.activation = null; },
       { t: Date.now(), turn: g.turn, kind: 'tour', text: `Fin d’activation de ${name}${reason ? ` : ${reason}` : ''}.` });
   }
 
-  async declareAction(uid: string, kind: string) {
+  async declareAction(uid: string, kind: string): Promise<void> {
     if (!(await this.startActivation(uid))) return;
     const g = store.g!, a = g.activation!, m = g.minis.find(x => x.uid === uid)!, p = profileOf(g, m);
     if (kind === 'end') { this.endActivation(); return; }
@@ -409,6 +440,8 @@ export class App {
       store.commit(gg => { gg.activation!.pending = undefined; }, `${p.name} renonce à son mouvement.`);
       return;
     }
+    if (kind === 'finish-move') { this.settleMove(); return; }
+    if (a.pending?.used) { this.settleMove(); return this.declareAction(uid, kind); }
     const st = actionState(g, a, kind);
     if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
     const mv = moveOf(g, m, a);
@@ -448,11 +481,25 @@ export class App {
     this.toast(max + 1 >= d ? `Charge : ${fmtIn(max)}. Fais glisser la figurine jusqu’au contact.` : `Charge : ${fmtIn(max)}, la cible est à ${fmtIn(d)} : la charge échouera, avance au plus près.`);
   }
 
+  /** ACTION d'objectif du scénario (saisir un reliquaire…). */
+  async objectiveAction(uid: string, key: string) {
+    if (!(await this.startActivation(uid))) return;
+    this.settleMove();
+    const g = store.g!; const m = g.minis.find(x => x.uid === uid)!;
+    const act = objectiveActions(g, g.activation ?? null, m).find(x => x.key === key);
+    if (!act?.ok) { if (!this.aiBusy) this.toast(act?.why ?? 'Impossible'); return false; }
+    store.commit(gg => { applyObjectiveAction(gg, gg.minis.find(x => x.uid === uid)!, key); },
+      { t: Date.now(), turn: g.turn, kind: 'capacite', text: `${profileOf(g, m).name} : ${act.label}.` });
+    this.toast(`${profileOf(g, m).name} : ${act.label}.`, true);
+    return true;
+  }
+
   async attackClicked(uid: string, weapon: number) {
     const g = store.g!; const m = g.minis.find(x => x.uid === uid)!;
     const w = profileOf(g, m).weapons[weapon];
     if (g.phase === 'activation') {
       if (!(await this.startActivation(uid))) return;
+      this.settleMove();
       const st = actionState(store.g!, store.g!.activation!, w.kind === 'cac' ? 'combat' : 'tir', weapon);
       if (!st.ok) { this.toast(st.why ?? 'Impossible'); return; }
     }
@@ -611,7 +658,7 @@ export class App {
   }
 
   async endTurn() {
-    const g = store.g!;
+    const g = store.g!; const turnNo = g.turn;
     const lines: string[] = [];
     const throws: DiceGroup[] = [];
     const shaken = [g.sides[0].shaken, g.sides[1].shaken];
@@ -632,6 +679,13 @@ export class App {
       }
     });
     await this.dice.roll(throws);
+    let score: string[] = [];
+    this.settleMove();
+    store.commit(gg => {
+      score = scoreEndOfTurn(gg);
+      if (score.length) gg.log.push({ t: Date.now(), turn: gg.turn, kind: 'tour', text: ['Points de victoire, fin du tour ' + gg.turn + ' :', ...score].join('\n') });
+    });
+    const over = !!store.g!.finished;
     store.commit(gg => {
       gg.sides[0].shaken = shaken[0]; gg.sides[1].shaken = shaken[1];
       gg.activation = null;
@@ -639,9 +693,12 @@ export class App {
       gg.turn++; gg.phase = 'initiative'; gg.initiative = null; gg.lastSide = null;
     }, { t: Date.now(), turn: g.turn, kind: 'tour', text: [`Fin du tour ${g.turn}.`, ...lines].join('\n') });
     this.automa.actPath = []; this.automa.profPath = []; this.automa.prof = null;
-    this.modal(`<h2>Fin du tour ${g.turn}</h2>${lines.length ? lines.map(l => `<p class="roll">${esc(l)}</p>`).join('') : '<p>Aucun test de Moral.</p>'}
+    const vp = store.g!.vp ?? [0, 0];
+    this.modal(`<h2>Fin du tour ${turnNo}</h2>${score.length ? `<h4>Points de victoire</h4>${score.map(l => `<p class="roll">${esc(l)}</p>`).join('')}<p class="small">Total : ${esc(g.sides[0].warband.name)} ${vp[0]} – ${vp[1]} ${esc(g.sides[1].warband.name)}</p>` : ''}
+      ${over ? `<p class="verdict ${vp[0] >= vp[1] ? 'good' : 'bad'}">Partie terminée.</p>` : ''}
+      <h4>Moral</h4>${lines.length ? lines.map(l => `<p class="roll">${esc(l)}</p>`).join('') : '<p>Aucun test de Moral.</p>'}
       ${fled.map(s => `<p class="verdict bad">${esc(g.sides[s].warband.name)} fuit et perd la partie.</p>`).join('')}
-      <p>Tour ${g.turn + 1} : phase d’Initiative.</p><div class="row"><button class="primary" data-close>Continuer</button><button data-initiative>Lancer l’Initiative</button></div>`);
+      <p>${over ? 'Tu peux continuer à jouer librement.' : `Tour ${turnNo + 1} : phase d’Initiative.`}</p><div class="row"><button class="primary" data-close>Continuer</button><button data-initiative>Lancer l’Initiative</button></div>`);
   }
 
   // --------------------------------------------------------------------- menus
@@ -737,7 +794,10 @@ export class App {
     m.hidden = false;
     m.dataset.locked = locked ? '1' : '';
   }
-  closeModal() { $('#modal').hidden = true; }
+  closeModal() { $('#modal').hidden = true; const w = this.modalWaiters; this.modalWaiters = []; w.forEach(f => f()); }
+  private modalWaiters: (() => void)[] = [];
+  /** Attend que le joueur ferme la fenêtre ouverte. */
+  waitModal(): Promise<void> { return $('#modal').hidden ? Promise.resolve() : new Promise(r => this.modalWaiters.push(r)); }
 
   toast(t: string, force = false) {
     if (this.aiBusy && !force) return;
@@ -900,6 +960,7 @@ export class App {
       }
       if ((el = d('[data-rot]'))) { this.board.rotateSelected(+el.dataset.rot!); return; }
       if ((el = d('[data-act]'))) { this.declareAction(sel!, el.dataset.act!); return; }
+      if ((el = d('[data-objact]'))) { void this.objectiveAction(sel!, el.dataset.objact!); return; }
       if ((el = d('[data-attack]'))) { this.attackClicked(sel!, +el.dataset.attack!); return; }
       if ((el = d('[data-free-attack]'))) { this.startAttack(+el.dataset.freeAttack!, true); return; }
       if ((el = d('[data-ability]'))) {
@@ -1016,6 +1077,7 @@ const LAYOUT = `
     <div class="game"><div id="gameName"></div><div id="scenario" class="small"></div></div>
     <div class="turnbox">
       <span>Tour <b id="turn">1</b></span>
+      <span id="vp" class="small vp"></span>
       <select id="phase">${Object.entries(PHASES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       <span class="small">Initiative : <b id="initiative">—</b></span>
       <button id="btnInit" class="sm">Initiative</button>
