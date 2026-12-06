@@ -29,12 +29,36 @@ export interface Activation {
   heavyShot?: boolean;
   /** Armes déjà utilisées pendant l'ACTION de Combat (deux au maximum). */
   meleeWeapons?: number[];
+  /** Attaques de tir déjà faites pendant cette activation, et avec quelle arme. */
+  shots?: number;
+  shotWeapon?: number;
+  /** Ajustement manuel du nombre de tirs permis (capacités, règles spéciales…). */
+  shotsBonus?: number;
 }
 
 export const MOVE_LABEL: Record<MoveAction, string> = { deplacement: 'Déplacement', course: 'Course', charge: 'Charge', repli: 'Repli' };
 
 const kws = (w: Weapon) => (w.keywords ?? []).map(k => k.toUpperCase());
 export const hasKw = (w: Weapon, k: string) => kws(w).some(x => x.startsWith(k));
+
+/**
+ * Attaques de tir permises par activation avec cette arme : AUTOMATIQUE X donne X attaques
+ * par ACTION de Tir ; « deux ACTIONS de Tir par activation » (Pistolet-mitrailleur…) double.
+ */
+export function shotLimit(w: Weapon): number {
+  const auto = kws(w).map(k => k.match(/^AUTOMATIQUE\s*\(?\s*(\d+)/)).find(Boolean);
+  const actions = /deux\s+ACTIONS?\s+de\s+Tir/i.test(w.notes ?? '') ? 2 : 1;
+  return (auto ? +auto[1] : 1) * actions;
+}
+/** Tirs faits et tirs permis pour l'activation (selon l'arme déjà utilisée, ou celle demandée). */
+export function shotCount(g: GameState, a: Activation, weapon?: number) {
+  const m = g.minis.find(x => x.uid === a.uid);
+  const ws = m ? profileOf(g, m).weapons : [];
+  const used = a.shots ?? (a.done.includes('tir') ? 1 : 0);
+  const wi = a.shotWeapon ?? weapon;
+  const base = wi != null && ws[wi] ? shotLimit(ws[wi]) : Math.max(1, ...ws.filter(w => w.kind !== 'cac').map(shotLimit));
+  return { used, max: Math.max(0, base + (a.shotsBonus ?? 0)) };
+}
 
 /** Distance socle à socle entre deux figurines. */
 export function gap(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) {
@@ -85,7 +109,9 @@ export function actionState(g: GameState, a: Activation, kind: string, weapon?: 
       return { ok: true };
     case 'tir': {
       const w = weapon != null ? p.weapons[weapon] : undefined;
-      if (done('tir')) return { ok: false, why: 'Déjà tiré' };
+      const sc = shotCount(g, a, weapon);
+      if (sc.used > 0 && weapon != null && a.shotWeapon != null && weapon !== a.shotWeapon) return { ok: false, why: 'Déjà tiré avec une autre arme' };
+      if (sc.used >= sc.max) return { ok: false, why: sc.max > 1 ? `Déjà tiré (${sc.used}/${sc.max})` : 'Déjà tiré' };
       if (w && (done('charge') || done('combat')) && !hasKw(w, 'ASSAUT')) return { ok: false, why: 'A chargé ou combattu : arme ASSAUT requise' };
       if (w && engaged && !hasKw(w, 'PISTOLET')) return { ok: false, why: 'Au contact : seulement un PISTOLET' };
       if (w && hasKw(w, 'LOURD') && (moved || done('course'))) return { ok: false, why: 'Arme LOURD : pas de tir après un mouvement' };

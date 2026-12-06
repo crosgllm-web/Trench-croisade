@@ -8,7 +8,7 @@ import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAt
 import { TERRAIN, terrainLabel, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
-import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
+import { type Activation, MOVE_LABEL, actionState, shotCount, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
 import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
@@ -412,8 +412,11 @@ export class App {
         ${btn('charge', 'Charge', `${fmtIn(mv)} + d6 (12” max)`)}
         ${btn('repli', 'Repli', `${fmtIn(mv)}, finir à plus de 1”`)}
       </div>
-      <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois.</p>
+      <p class="small">Tir et Combat : boutons des armes ci-dessous. Chaque ACTION une seule fois (sauf armes AUTOMATIQUE ou à tirs multiples).</p>
       ${objHtml}`}
+      ${active && p.weapons.some(w => w.kind !== 'cac') ? (() => { const sc = shotCount(g, a); return `<div class="shots"><span>Tirs : <b>${sc.used}</b> / ${sc.max}</span>
+        <button class="sm" data-shots="-1" title="Un tir de moins permis">−</button><button class="sm" data-shots="1" title="Un tir de plus permis (capacité, règle spéciale…)">+</button>
+        <span class="small">${sc.used >= sc.max ? 'plus de tir possible' : `${sc.max - sc.used} restant(s)`}</span></div>`; })() : ''}
       ${active ? `<div class="row">${done ? `<span class="small">Fait : ${esc(done)}</span>` : ''}<button class="sm primary" data-act="end">Fin d’activation</button></div>
         ${g.sides[1 - m.side].control === 'automa' ? '<p class="small">L’IA joue dès que tu termines l’activation.</p>' : ''}` : ''}
     </section>`;
@@ -659,7 +662,7 @@ export class App {
         if (inAct && aa?.uid === att.uid) {
           const k = w.kind === 'cac' ? 'combat' : 'tir';
           if (!aa.done.includes(k)) aa.done.push(k);
-          if (k === 'tir') { if (!hasKw(w, 'ASSAUT')) aa.shotNoAssault = true; if (hasKw(w, 'LOURD')) aa.heavyShot = true; }
+          if (k === 'tir') { aa.shots = (aa.shots ?? (aa.done.filter(x => x === 'tir').length - 1)) + 1; aa.shotWeapon = weaponIdx; if (!hasKw(w, 'ASSAUT')) aa.shotNoAssault = true; if (hasKw(w, 'LOURD')) aa.heavyShot = true; }
           else aa.meleeWeapons = [...(aa.meleeWeapons ?? []), weaponIdx];
           if (reload) { const q = gg.minis.find(x => x.uid === att.uid); if (q) q.activated = true; gg.activation = null; }
         }
@@ -1033,6 +1036,11 @@ export class App {
       store.commit(gg => { gg.terrain = kind === 'vide' ? [] : generateBattlefield(kind as 'nomansland', sc?.deploy ?? 6, gg.objectives); },
         kind === 'vide' ? 'Décors retirés.' : `Champ de bataille généré : ${kind === 'tranchees' ? 'lignes de tranchées' : 'No Man’s Land'}.`);
       this.board.selectTerrain(null); this.renderRight(store.g!);
+      return;
+    }
+    if ((el = d('[data-shots]'))) {
+      const dlt = +el.dataset.shots!;
+      store.commit(gg => { const aa = gg.activation; if (aa) aa.shotsBonus = (aa.shotsBonus ?? 0) + dlt; }, dlt > 0 ? 'Un tir de plus permis.' : 'Un tir de moins permis.');
       return;
     }
     if ((el = d('[data-dadd]'))) { void this.addDecor(el.dataset.dadd!); return; }

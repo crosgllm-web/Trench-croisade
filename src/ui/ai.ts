@@ -299,7 +299,17 @@ export class AI {
       let s = this.shotFrom(gg, me, me.x, me.z, gg.activation, afterMove || moved);
       if (s && assaultOnly && !hasKw(s.w, 'ASSAUT')) s = null;
       if (!s) return null;
-      if (await this.attack(uid, s.wi, s.t.uid, { longRange: s.long })) return s.w;
+      if (await this.attack(uid, s.wi, s.t.uid, { longRange: s.long })) {
+        // AUTOMATIQUE X, tirs multiples : elle tire tant que l'arme le permet.
+        for (let k = 0; k < 6; k++) {
+          const g2 = store.g!, me2 = alive(g2, uid);
+          if (!me2 || g2.activation?.uid !== uid || !actionState(g2, g2.activation, 'tir', s.wi).ok) break;
+          const s2 = this.shotFrom(g2, me2, me2.x, me2.z, g2.activation, afterMove || moved);
+          if (!s2 || s2.wi !== s.wi) break;
+          if (!(await this.attack(uid, s2.wi, s2.t.uid, { longRange: s2.long }))) break;
+        }
+        return s.w;
+      }
     }
     return null;
   }
