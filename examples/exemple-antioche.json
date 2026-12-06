@@ -1,0 +1,219 @@
+{
+  "id": "exemple-antioche",
+  "name": "Compagnie du Lieutenant Varn",
+  "faction": "Principauté de Nouvelle-Antioche",
+  "color": "#6f7d4f",
+  "notes": "Bande d’exemple, valeurs indicatives.",
+  "units": [
+    {
+      "id": "lieutenant",
+      "name": "Lt. Varn",
+      "type": "Lieutenant",
+      "elite": true,
+      "cost": 60,
+      "move": 6,
+      "ranged": 1,
+      "melee": 1,
+      "armour": 1,
+      "base": 32,
+      "look": "officier",
+      "keywords": [
+        "CHEF"
+      ],
+      "weapons": [
+        {
+          "name": "Pistolet automatique",
+          "kind": "tir",
+          "range": 12,
+          "keywords": [
+            "PISTOLET"
+          ]
+        },
+        {
+          "name": "Sabre de tranchée",
+          "kind": "cac"
+        }
+      ],
+      "equipment": [
+        "Armure standard"
+      ],
+      "abilities": [
+        {
+          "name": "En avant !",
+          "type": "action",
+          "text": "Une figurine amie à 6” ou moins, pas encore activée, est activée immédiatement après celle-ci."
+        }
+      ]
+    },
+    {
+      "id": "sniper",
+      "name": "Pvt. Hale",
+      "type": "Tireur d’élite",
+      "elite": true,
+      "cost": 45,
+      "move": 6,
+      "ranged": 2,
+      "melee": -1,
+      "armour": 0,
+      "base": 32,
+      "look": "tireur",
+      "weapons": [
+        {
+          "name": "Fusil de précision",
+          "kind": "tir",
+          "range": 36,
+          "hit": 1,
+          "keywords": [
+            "CRITIQUE"
+          ]
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac",
+          "hit": -1
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Œil de faucon",
+          "type": "passif",
+          "text": "Ignore le malus de portée longue quand il ne s’est pas déplacé pendant cette activation."
+        }
+      ]
+    },
+    {
+      "id": "medic",
+      "name": "Frère Odric",
+      "type": "Infirmier de tranchée",
+      "cost": 35,
+      "move": 6,
+      "ranged": -1,
+      "melee": 0,
+      "armour": 0,
+      "base": 32,
+      "look": "pretre",
+      "weapons": [
+        {
+          "name": "Pistolet",
+          "kind": "tir",
+          "range": 12,
+          "keywords": [
+            "PISTOLET"
+          ]
+        },
+        {
+          "name": "Couteau",
+          "kind": "cac",
+          "hit": -1
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Premiers soins",
+          "type": "action",
+          "text": "Retire jusqu’à 2 MARQUEURS SANG à une figurine amie au contact."
+        },
+        {
+          "name": "Fiole bénie",
+          "type": "unique",
+          "text": "Une fois par partie : donne 1 MARQUEUR BÉNÉDICTION à une figurine amie à 1”."
+        }
+      ]
+    },
+    {
+      "id": "mitrailleur",
+      "name": "Cpl. Dorne",
+      "type": "Mitrailleur",
+      "cost": 55,
+      "move": 5,
+      "ranged": 0,
+      "melee": -1,
+      "armour": 1,
+      "base": 32,
+      "look": "lourd",
+      "weapons": [
+        {
+          "name": "Mitrailleuse",
+          "kind": "tir",
+          "range": 30,
+          "keywords": [
+            "LOURD",
+            "AUTOMATIQUE (3)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "soldat1",
+      "name": "Soldat Brann",
+      "type": "Soldat de tranchée",
+      "cost": 30,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 1,
+      "base": 32,
+      "look": "soldat",
+      "weapons": [
+        {
+          "name": "Fusil",
+          "kind": "tir",
+          "range": 24
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac"
+        }
+      ],
+      "equipment": [
+        "Grenades"
+      ]
+    },
+    {
+      "id": "soldat2",
+      "name": "Soldat Mott",
+      "type": "Soldat de tranchée",
+      "cost": 30,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 1,
+      "base": 32,
+      "look": "soldat",
+      "weapons": [
+        {
+          "name": "Fusil",
+          "kind": "tir",
+          "range": 24
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac"
+        }
+      ]
+    },
+    {
+      "id": "soldat3",
+      "name": "Soldat Iver",
+      "type": "Soldat de tranchée",
+      "cost": 30,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 1,
+      "base": 32,
+      "look": "soldat",
+      "weapons": [
+        {
+          "name": "Fusil",
+          "kind": "tir",
+          "range": 24
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac"
+        }
+      ]
+    }
+  ]
+}

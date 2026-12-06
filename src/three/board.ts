@@ -1,0 +1,616 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
+import type { GameState, MiniState } from '../game/state';
+import { TABLE_SIZE, profileOf, baseRadius } from '../game/state';
+import { SCENARIOS } from '../data/rules';
+import { makeBase, proceduralFigure, loadCustomModel } from './figures';
+
+export type Tool = 'select' | 'measure' | 'target';
+
+interface MiniView {
+  root: THREE.Group;      // position/rotation sur la table
+  body: THREE.Group;      // la figurine (couchée si À terre)
+  markers: THREE.Group;   // jetons Sang / Bénédiction
+  ring: THREE.Mesh;       // anneau de sélection
+  label: CSS2DObject;
+  key: string;            // signature pour savoir quand reconstruire
+  modelKey: string;
+}
+
+export interface BoardEvents {
+  select(uid: string | null): void;
+  hover(uid: string | null): void;
+  moved(uid: string, x: number, z: number, rot: number, dist: number): void;
+  objectiveMoved(id: string, x: number, z: number): void;
+  target(uid: string): void;
+  cancelTool(): void;
+}
+
+const tmpV = new THREE.Vector3();
+const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+export class Board {
+  renderer: THREE.WebGLRenderer;
+  labels: CSS2DRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  tool: Tool = 'select';
+  selected: string | null = null;
+  hovered: string | null = null;
+  showGrid = false;
+  modelKeys = new Set<string>();
+
+  private views = new Map<string, MiniView>();
+  private objViews = new Map<string, THREE.Group>();
+  private g: GameState | null = null;
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private deployGroup = new THREE.Group();
+  private grid: THREE.GridHelper;
+  private overlay = new THREE.Group();        // anneaux de mouvement, lignes de mesure…
+  private rangeGroup = new THREE.Group();     // portées d'armes
+  private drag: { uid?: string; obj?: string; sx: number; sz: number; ox: number; oz: number; moved: boolean } | null = null;
+  private measure: { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; line: THREE.Line; label: CSS2DObject; active: boolean } | null = null;
+  private keys = new Set<string>();
+  private host: HTMLElement;
+
+  constructor(host: HTMLElement, private ev: BoardEvents) {
+    this.host = host;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    host.appendChild(this.renderer.domElement);
+
+    this.labels = new CSS2DRenderer();
+    this.labels.domElement.className = 'labels-layer';
+    host.appendChild(this.labels.domElement);
+
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
+    this.camera.position.set(TABLE_SIZE / 2, 34, TABLE_SIZE + 22);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(TABLE_SIZE / 2, 0, TABLE_SIZE / 2);
+    this.controls.enableDamping = true;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    this.controls.minDistance = 3;
+    this.controls.maxDistance = 120;
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controls.screenSpacePanning = false;
+
+    this.buildWorld();
+    this.grid = new THREE.GridHelper(TABLE_SIZE, TABLE_SIZE, 0x2b2218, 0x2b2218);
+    this.grid.position.set(TABLE_SIZE / 2, 0.012, TABLE_SIZE / 2);
+    (this.grid.material as THREE.Material).transparent = true;
+    (this.grid.material as THREE.Material).opacity = 0.35;
+    this.grid.visible = false;
+    this.scene.add(this.grid, this.deployGroup, this.overlay, this.rangeGroup);
+
+    new ResizeObserver(() => this.resize()).observe(host);
+    this.resize();
+    this.bindInput();
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // -------------------------------------------------------------------- monde
+  private buildWorld() {
+    this.scene.background = new THREE.Color('#15120e');
+    this.scene.fog = new THREE.Fog('#15120e', 70, 160);
+    this.scene.add(new THREE.HemisphereLight('#d8cdb8', '#2b2217', 0.9));
+    const sun = new THREE.DirectionalLight('#fff1d6', 2.2);
+    sun.position.set(TABLE_SIZE * 0.2, 40, TABLE_SIZE * 0.1);
+    sun.target.position.set(TABLE_SIZE / 2, 0, TABLE_SIZE / 2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    const c = sun.shadow.camera as THREE.OrthographicCamera;
+    c.left = -30; c.right = 30; c.top = 30; c.bottom = -30; c.near = 1; c.far = 120;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun, sun.target);
+
+    // Plateau : boue texturée procédurale
+    const tex = new THREE.CanvasTexture(mudCanvas());
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.anisotropy = 8;
+    const table = new THREE.Mesh(new THREE.BoxGeometry(TABLE_SIZE, 1, TABLE_SIZE),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+    table.position.set(TABLE_SIZE / 2, -0.5, TABLE_SIZE / 2);
+    table.receiveShadow = true;
+    table.name = 'table';
+    this.scene.add(table);
+    // Cadre en bois
+    const wood = new THREE.MeshStandardMaterial({ color: '#3a2716', roughness: 0.7 });
+    const t = 0.8, L = TABLE_SIZE + 2 * t;
+    for (const [x, z, w, d] of [[TABLE_SIZE / 2, -t / 2, L, t], [TABLE_SIZE / 2, TABLE_SIZE + t / 2, L, t], [-t / 2, TABLE_SIZE / 2, t, TABLE_SIZE], [TABLE_SIZE + t / 2, TABLE_SIZE / 2, t, TABLE_SIZE]] as const) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 1.4, d), wood);
+      b.position.set(x, -0.45, z); b.castShadow = b.receiveShadow = true; this.scene.add(b);
+    }
+    // Sol de la pièce
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#1d1813', roughness: 1 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(TABLE_SIZE / 2, -12, TABLE_SIZE / 2); this.scene.add(floor);
+    const legs = new THREE.MeshStandardMaterial({ color: '#2c1e12' });
+    for (const [x, z] of [[1, 1], [TABLE_SIZE - 1, 1], [1, TABLE_SIZE - 1], [TABLE_SIZE - 1, TABLE_SIZE - 1]]) {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(1.5, 11, 1.5), legs); l.position.set(x, -6.5, z); this.scene.add(l);
+    }
+  }
+
+  private resize() {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private frame() {
+    // Déplacement clavier de la caméra (ZQSD / WASD / flèches)
+    const k = this.keys;
+    if (k.size && !this.drag) {
+      const fwd = new THREE.Vector3(); this.camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+      const step = 0.012 * this.camera.position.distanceTo(this.controls.target) + 0.1;
+      const mv = new THREE.Vector3();
+      if (k.has('z') || k.has('w') || k.has('arrowup')) mv.add(fwd);
+      if (k.has('s') || k.has('arrowdown')) mv.sub(fwd);
+      if (k.has('d') || k.has('arrowright')) mv.add(right);
+      if (k.has('q') || k.has('a') || k.has('arrowleft')) mv.sub(right);
+      if (mv.lengthSq()) { mv.normalize().multiplyScalar(step); this.camera.position.add(mv); this.controls.target.add(mv); }
+    }
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    this.labels.render(this.scene, this.camera);
+  }
+
+  cameraState(): GameState['camera'] {
+    const p = this.camera.position, t = this.controls.target;
+    return { pos: [p.x, p.y, p.z], target: [t.x, t.y, t.z] };
+  }
+  setCamera(c?: GameState['camera']) {
+    if (!c) return;
+    this.camera.position.set(...c.pos);
+    this.controls.target.set(...c.target);
+  }
+  viewFrom(side: 0 | 1 | 'top') {
+    const m = TABLE_SIZE / 2;
+    this.controls.target.set(m, 0, m);
+    if (side === 'top') this.camera.position.set(m, 55, m + 0.01);
+    else this.camera.position.set(m, 30, side === 0 ? TABLE_SIZE + 20 : -20);
+  }
+  focusOn(uid: string) {
+    const m = this.g?.minis.find(x => x.uid === uid); if (!m) return;
+    const d = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    this.controls.target.set(m.x, 0, m.z);
+    this.camera.position.copy(this.controls.target).add(d.setLength(Math.min(d.length(), 18)));
+  }
+  setGrid(on: boolean) { this.showGrid = on; this.grid.visible = on; }
+
+  // -------------------------------------------------------------- synchronisation
+  sync(g: GameState) {
+    this.g = g;
+    const alive = new Set<string>();
+    for (const m of g.minis) {
+      alive.add(m.uid);
+      const p = profileOf(g, m);
+      const color = g.sides[m.side].warband.color;
+      const modelKey = `${g.sides[m.side].warband.id}/${p.id}`;
+      const sig = [p.base, p.look, color, this.modelKeys.has(modelKey) ? 'custom' : 'proc'].join('|');
+      let v = this.views.get(m.uid);
+      if (!v || v.key !== sig) {
+        if (v) this.scene.remove(v.root);
+        v = this.buildMini(m, sig, modelKey);
+        this.views.set(m.uid, v);
+      }
+      this.updateMini(v, m);
+    }
+    for (const [id, v] of this.views) if (!alive.has(id)) { this.scene.remove(v.root); v.label.element.remove(); this.views.delete(id); }
+    this.syncObjectives(g);
+    this.syncDeploy(g);
+    if (this.selected && !g.minis.some(m => m.uid === this.selected && !m.ooa)) this.selected = null;
+    this.refreshSelectionFx();
+  }
+
+  private buildMini(m: MiniState, sig: string, modelKey: string): MiniView {
+    const g = this.g!;
+    const p = profileOf(g, m);
+    const color = g.sides[m.side].warband.color;
+    const root = new THREE.Group();
+    root.userData.uid = m.uid;
+    const base = makeBase(p.base, color);
+    root.add(base);
+    const body = new THREE.Group();
+    body.position.y = 0.13;
+    const proc = proceduralFigure(p, color);
+    ownMaterials(proc);
+    body.add(proc);
+    if (this.modelKeys.has(modelKey)) {
+      loadCustomModel(modelKey, p, color).then(obj => { if (obj) { ownMaterials(obj); body.remove(proc); body.add(obj); this.updateMini(this.views.get(m.uid)!, this.g!.minis.find(x => x.uid === m.uid) ?? m); } });
+    }
+    root.add(body);
+    const markers = new THREE.Group();
+    root.add(markers);
+    const r = baseRadius(p);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(r + 0.06, r + 0.16, 48), new THREE.MeshBasicMaterial({ color: '#f2d27a', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false;
+    root.add(ring);
+    const el = document.createElement('div');
+    el.className = 'mini-label';
+    const label = new CSS2DObject(el);
+    label.position.set(0, 1.9 * Math.max(1, p.base / 32), 0);
+    root.add(label);
+    this.scene.add(root);
+    return { root, body, markers, ring, label, key: sig, modelKey };
+  }
+
+  private updateMini(v: MiniView, m: MiniState) {
+    const g = this.g!;
+    const p = profileOf(g, m);
+    v.root.visible = !m.ooa;
+    v.root.position.set(m.x, 0, m.z);
+    v.root.rotation.y = m.rot;
+    // Couchée si À terre
+    v.body.rotation.set(m.down ? -Math.PI / 2 : 0, 0, 0);
+    v.body.position.set(0, m.down ? 0.25 : 0.13, m.down ? 0.45 * Math.max(1, p.base / 32) : 0);
+    // Figurine activée : légèrement grisée
+    v.body.traverse(o => {
+      const mm = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (mm && 'emissive' in mm) { mm.transparent = m.activated; mm.opacity = m.activated ? 0.55 : 1; }
+    });
+    // Jetons
+    v.markers.clear();
+    const r = baseRadius(p);
+    const tok = (n: number, color: string, angle: number) => {
+      for (let i = 0; i < n; i++) {
+        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 20), new THREE.MeshStandardMaterial({ color, roughness: 0.4 }));
+        t.position.set(Math.cos(angle) * (r + 0.25), 0.05 + i * 0.085, Math.sin(angle) * (r + 0.25));
+        t.castShadow = true;
+        v.markers.add(t);
+      }
+    };
+    tok(m.blood, '#a01818', 0.6);
+    tok(m.blessing, '#e2b93b', 2.5);
+    v.markers.rotation.y = -m.rot; // les jetons restent du même côté à l'écran
+    const status = [m.down ? 'À terre' : '', m.activated ? 'activée' : ''].filter(Boolean).join(' · ');
+    v.label.element.innerHTML = `<b>${esc(p.name)}</b>${status ? `<span>${status}</span>` : ''}`;
+    v.label.element.style.setProperty('--c', g.sides[m.side].warband.color);
+  }
+
+  private syncObjectives(g: GameState) {
+    const alive = new Set<string>();
+    for (const o of g.objectives) {
+      alive.add(o.id);
+      let v = this.objViews.get(o.id);
+      if (!v) {
+        v = new THREE.Group();
+        v.userData.obj = o.id;
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.79, 0.79, 0.1, 40), new THREE.MeshStandardMaterial({ color: '#c9b37a', metalness: 0.5, roughness: 0.4 }));
+        disc.position.y = 0.05; disc.castShadow = disc.receiveShadow = true;
+        const ico = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), new THREE.MeshStandardMaterial({ color: '#e8d9a8', emissive: '#4a3a10', metalness: 0.6, roughness: 0.3 }));
+        ico.position.y = 0.55; ico.castShadow = true;
+        v.add(disc, ico);
+        const el = document.createElement('div'); el.className = 'obj-label';
+        const lab = new CSS2DObject(el); lab.position.y = 1.2; v.add(lab);
+        this.scene.add(v);
+        this.objViews.set(o.id, v);
+      }
+      v.position.set(o.x, 0, o.z);
+      (v.children[2] as CSS2DObject).element.textContent = o.label;
+    }
+    for (const [id, v] of this.objViews) if (!alive.has(id)) {
+      this.scene.remove(v); (v.children[2] as CSS2DObject).element.remove(); this.objViews.delete(id);
+    }
+  }
+
+  private syncDeploy(g: GameState) {
+    this.deployGroup.clear();
+    if (g.phase !== 'deploiement') return;
+    const sc = SCENARIOS.find(s => s.id === g.scenarioId);
+    const d = sc?.deploy ?? 6;
+    ([0, 1] as const).forEach(side => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(TABLE_SIZE, d), new THREE.MeshBasicMaterial({ color: g.sides[side].warband.color, transparent: true, opacity: 0.18, depthWrite: false }));
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(TABLE_SIZE / 2, 0.015, side === 0 ? TABLE_SIZE - d / 2 : d / 2);
+      this.deployGroup.add(mesh);
+    });
+  }
+
+  // ------------------------------------------------------------ sélection et portées
+  select(uid: string | null) {
+    this.selected = uid;
+    this.refreshSelectionFx();
+  }
+
+  private refreshSelectionFx() {
+    for (const [id, v] of this.views) {
+      v.ring.visible = id === this.selected || id === this.hovered;
+      (v.ring.material as THREE.MeshBasicMaterial).color.set(id === this.selected ? '#f2d27a' : '#9fc2d6');
+      v.label.element.classList.toggle('show', id === this.selected || id === this.hovered);
+    }
+    this.updateHoverDistance();
+  }
+
+  /** Affiche des cercles de portée (en pouces, mesurés depuis le bord du socle). */
+  showRanges(uid: string | null, ranges: { r: number; color: string; label: string }[]) {
+    this.rangeGroup.clear();
+    if (!uid || !this.g) return;
+    const m = this.g.minis.find(x => x.uid === uid); if (!m) return;
+    const br = baseRadius(profileOf(this.g, m));
+    for (const rr of ranges) this.rangeGroup.add(circle(m.x, m.z, rr.r + br, rr.color, rr.label));
+  }
+
+  // ------------------------------------------------------------------- entrée
+  private bindInput() {
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', e => this.onDown(e));
+    el.addEventListener('pointermove', e => this.onMove(e));
+    window.addEventListener('pointerup', e => this.onUp(e));
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('wheel', e => {
+      if (this.selected && (e.altKey || this.drag)) {
+        e.preventDefault(); e.stopPropagation();
+        this.rotateSelected(e.deltaY > 0 ? 15 : -15);
+      }
+    }, { capture: true, passive: false });
+    window.addEventListener('keydown', e => {
+      if ((e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')) return;
+      const k = e.key.toLowerCase();
+      if (['z', 'q', 's', 'd', 'w', 'a', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k) && !e.ctrlKey && !e.metaKey) this.keys.add(k);
+    });
+    window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  rotateSelected(deg: number) {
+    if (!this.selected || !this.g) return;
+    const m = this.g.minis.find(x => x.uid === this.selected); if (!m) return;
+    this.ev.moved(m.uid, m.x, m.z, m.rot + (deg * Math.PI) / 180, 0);
+  }
+
+  private setPointer(e: PointerEvent) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+  }
+  private floorPoint(): THREE.Vector3 | null {
+    return this.raycaster.ray.intersectPlane(FLOOR, tmpV) ? tmpV.clone() : null;
+  }
+  private pickMini(): string | null {
+    const roots = [...this.views.values()].filter(v => v.root.visible).map(v => v.root);
+    const hit = this.raycaster.intersectObjects(roots, true)[0];
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o && !o.userData.uid) o = o.parent;
+    return o?.userData.uid ?? null;
+  }
+  private pickObjective(): string | null {
+    const hit = this.raycaster.intersectObjects([...this.objViews.values()], true)[0];
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o && !o.userData.obj) o = o.parent;
+    return o?.userData.obj ?? null;
+  }
+
+  private onDown(e: PointerEvent) {
+    if (e.button !== 0 || !this.g) return;
+    this.setPointer(e);
+    const uid = this.pickMini();
+    if (this.tool === 'target') {
+      if (uid) this.ev.target(uid); else this.ev.cancelTool();
+      this.controls.enabled = false;
+      return;
+    }
+    if (this.tool === 'measure') {
+      const p = this.floorPoint(); if (!p) return;
+      this.controls.enabled = false;
+      let ra = 0;
+      if (uid) { const m = this.g.minis.find(x => x.uid === uid)!; p.set(m.x, 0, m.z); ra = baseRadius(profileOf(this.g, m)); }
+      this.startMeasure(p, ra);
+      return;
+    }
+    const obj = uid ? null : this.pickObjective();
+    if (uid || obj) {
+      const p = this.floorPoint(); if (!p) return;
+      this.controls.enabled = false;
+      if (uid) {
+        const m = this.g.minis.find(x => x.uid === uid)!;
+        this.drag = { uid, sx: m.x, sz: m.z, ox: p.x - m.x, oz: p.z - m.z, moved: false };
+        this.ev.select(uid);
+      } else {
+        const o = this.g.objectives.find(x => x.id === obj)!;
+        this.drag = { obj: obj!, sx: o.x, sz: o.z, ox: p.x - o.x, oz: p.z - o.z, moved: false };
+      }
+    } else {
+      this.downOnEmpty = { x: e.clientX, y: e.clientY };
+    }
+  }
+  private downOnEmpty: { x: number; y: number } | null = null;
+
+  private onMove(e: PointerEvent) {
+    if (!this.g) return;
+    this.setPointer(e);
+    if (this.measure?.active) {
+      const p = this.floorPoint(); if (!p) return;
+      let rb = 0;
+      const uid = this.pickMini();
+      if (uid) { const m = this.g.minis.find(x => x.uid === uid)!; p.set(m.x, 0, m.z); rb = baseRadius(profileOf(this.g, m)); }
+      this.measure.b.copy(p); this.measure.rb = rb;
+      this.drawMeasure();
+      return;
+    }
+    if (this.drag) {
+      const p = this.floorPoint(); if (!p) return;
+      const x = clamp(p.x - this.drag.ox, 0.3, TABLE_SIZE - 0.3), z = clamp(p.z - this.drag.oz, 0.3, TABLE_SIZE - 0.3);
+      if (Math.hypot(x - this.drag.sx, z - this.drag.sz) > 0.05) this.drag.moved = true;
+      if (this.drag.uid) {
+        const v = this.views.get(this.drag.uid)!;
+        v.root.position.set(x, 0.25, z);
+        this.drawMoveGuide(this.drag.uid, x, z);
+      } else if (this.drag.obj) {
+        this.objViews.get(this.drag.obj)!.position.set(x, 0, z);
+      }
+      return;
+    }
+    const uid = e.buttons ? null : this.pickMini();
+    if (uid !== this.hovered) {
+      this.hovered = uid;
+      this.refreshSelectionFx();
+      this.ev.hover(uid);
+      this.renderer.domElement.style.cursor = uid ? (this.tool === 'target' ? 'crosshair' : 'grab') : this.tool === 'select' ? '' : 'crosshair';
+    }
+  }
+
+  private onUp(e: PointerEvent) {
+    this.controls.enabled = true;
+    if (this.measure?.active) { this.measure.active = false; return; }
+    if (this.drag && this.g) {
+      const d = this.drag; this.drag = null;
+      this.overlay.clear();
+      if (d.uid) {
+        const v = this.views.get(d.uid)!;
+        const m = this.g.minis.find(x => x.uid === d.uid)!;
+        if (d.moved) this.ev.moved(d.uid, v.root.position.x, v.root.position.z, m.rot, Math.hypot(v.root.position.x - d.sx, v.root.position.z - d.sz));
+        else v.root.position.set(m.x, 0, m.z);
+      } else if (d.obj && d.moved) {
+        const v = this.objViews.get(d.obj)!;
+        this.ev.objectiveMoved(d.obj, v.position.x, v.position.z);
+      }
+      return;
+    }
+    if (this.downOnEmpty && e.button === 0) {
+      const moved = Math.hypot(e.clientX - this.downOnEmpty.x, e.clientY - this.downOnEmpty.y) > 4;
+      if (!moved && this.tool === 'select') this.ev.select(null);
+    }
+    this.downOnEmpty = null;
+  }
+
+  // ------------------------------------------------------------------- aides
+  private drawMoveGuide(uid: string, x: number, z: number) {
+    const g = this.g!, m = g.minis.find(q => q.uid === uid)!, p = profileOf(g, m);
+    this.overlay.clear();
+    const mv = m.down ? p.move / 2 : p.move;
+    this.overlay.add(circle(m.x, m.z, mv, '#e7d48c', `${fmtIn(mv)} mouvement`, true));
+    this.overlay.add(circle(m.x, m.z, mv * 2, '#d08a4a', `${fmtIn(mv * 2)} + course`, true));
+    const d = Math.hypot(x - m.x, z - m.z);
+    const col = d <= mv + 1e-3 ? '#bfe08a' : d <= 2 * mv + 1e-3 ? '#f0b35a' : '#e05a4a';
+    const ln = line(new THREE.Vector3(m.x, 0.05, m.z), new THREE.Vector3(x, 0.05, z), col);
+    this.overlay.add(ln);
+    // Fantôme à la position de départ
+    const ghost = new THREE.Mesh(new THREE.CircleGeometry(baseRadius(p), 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.2, depthWrite: false }));
+    ghost.rotation.x = -Math.PI / 2; ghost.position.set(m.x, 0.03, m.z);
+    this.overlay.add(ghost);
+    this.overlay.add(tag(new THREE.Vector3(x, 1.6, z), `${fmtIn(d)}`, col));
+    // Alerte : à 1” d'un ennemi
+    const near = g.minis.filter(o => o.side !== m.side && !o.ooa && edgeDist(g, m, o, x, z) <= 1);
+    if (near.length) this.overlay.add(tag(new THREE.Vector3(x, 2.3, z), 'à 1” d’un ennemi : charge', '#e05a4a'));
+  }
+
+  private startMeasure(p: THREE.Vector3, ra: number) {
+    this.clearMeasure();
+    const geo = new THREE.BufferGeometry().setFromPoints([p, p]);
+    const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: '#7fd4ff', depthTest: false }));
+    ln.renderOrder = 10;
+    const el = document.createElement('div'); el.className = 'measure-label';
+    const label = new CSS2DObject(el);
+    this.scene.add(ln, label);
+    this.measure = { a: p.clone(), b: p.clone(), ra, rb: 0, line: ln, label, active: true };
+    this.drawMeasure();
+  }
+  private drawMeasure() {
+    const m = this.measure!;
+    const a = m.a.clone(), b = m.b.clone();
+    const dir = b.clone().sub(a); const len = dir.length();
+    const edge = Math.max(0, len - m.ra - m.rb);
+    if (len > 1e-6) { dir.normalize(); a.addScaledVector(dir, m.ra); b.addScaledVector(dir, -m.rb); }
+    a.y = b.y = 0.2;
+    m.line.geometry.setFromPoints([a, b]);
+    m.label.position.copy(a.clone().add(b).multiplyScalar(0.5)).setY(0.8);
+    m.label.element.textContent = fmtIn(edge) + (m.ra || m.rb ? ' (socle à socle)' : '');
+  }
+  clearMeasure() {
+    if (!this.measure) return;
+    this.scene.remove(this.measure.line, this.measure.label);
+    this.measure.label.element.remove();
+    this.measure = null;
+  }
+
+  /** Quand une figurine est sélectionnée et qu'on en survole une autre : distance socle à socle. */
+  private hoverLine = new THREE.Group();
+  private updateHoverDistance() {
+    this.scene.remove(this.hoverLine);
+    this.hoverLine.traverse(o => { if (o instanceof CSS2DObject) o.element.remove(); });
+    this.hoverLine = new THREE.Group();
+    if (!this.g || !this.selected || !this.hovered || this.selected === this.hovered) return;
+    const a = this.g.minis.find(m => m.uid === this.selected), b = this.g.minis.find(m => m.uid === this.hovered);
+    if (!a || !b) return;
+    const d = edgeDist(this.g, a, b);
+    const pa = new THREE.Vector3(a.x, 0.3, a.z), pb = new THREE.Vector3(b.x, 0.3, b.z);
+    this.hoverLine.add(line(pa, pb, '#9fc2d6'));
+    this.hoverLine.add(tag(pa.clone().add(pb).multiplyScalar(0.5).setY(1), fmtIn(d), '#9fc2d6'));
+    this.scene.add(this.hoverLine);
+  }
+
+  setTool(t: Tool) {
+    this.tool = t;
+    if (t !== 'measure') this.clearMeasure();
+    this.renderer.domElement.style.cursor = t === 'select' ? '' : 'crosshair';
+  }
+
+  screenshot(): string { return this.renderer.domElement.toDataURL('image/png'); }
+}
+
+// ------------------------------------------------------------------ utilitaires
+export function edgeDist(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z) {
+  return Math.max(0, Math.hypot(ax - b.x, az - b.z) - baseRadius(profileOf(g, a)) - baseRadius(profileOf(g, b)));
+}
+/** Chaque figurine a ses propres matériaux (pour la griser sans toucher aux autres). */
+function ownMaterials(o: THREE.Object3D) {
+  o.traverse(c => { const m = c as THREE.Mesh; if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone(); });
+}
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+export const fmtIn = (d: number) => `${d.toFixed(1).replace('.', ',')}”`;
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+function line(a: THREE.Vector3, b: THREE.Vector3, color: string) {
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color, depthTest: false }));
+  l.renderOrder = 10; return l;
+}
+function circle(x: number, z: number, r: number, color: string, label: string, dashed = false) {
+  const grp = new THREE.Group();
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 96; i++) { const a = (i / 96) * Math.PI * 2; pts.push(new THREE.Vector3(x + Math.cos(a) * r, 0.04, z + Math.sin(a) * r)); }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const l = dashed
+    ? new THREE.Line(geo, new THREE.LineDashedMaterial({ color, dashSize: 0.4, gapSize: 0.25, depthTest: false }))
+    : new THREE.Line(geo, new THREE.LineBasicMaterial({ color, depthTest: false }));
+  if (dashed) l.computeLineDistances();
+  l.renderOrder = 9;
+  grp.add(l);
+  const fill = new THREE.Mesh(new THREE.RingGeometry(Math.max(0, r - 0.08), r, 96), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+  fill.rotation.x = -Math.PI / 2; fill.position.set(x, 0.03, z);
+  grp.add(fill);
+  grp.add(tag(new THREE.Vector3(x, 0.3, z - r), label, color, true));
+  return grp;
+}
+function tag(p: THREE.Vector3, text: string, color: string, small = false) {
+  const el = document.createElement('div');
+  el.className = 'measure-label' + (small ? ' small' : '');
+  el.style.borderColor = color;
+  el.textContent = text;
+  const o = new CSS2DObject(el); o.position.copy(p); return o;
+}
+
+function mudCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#5d4b35'; x.fillRect(0, 0, 512, 512);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 2600; i++) {
+    const r = 2 + rnd() * 26, px = rnd() * 512, py = rnd() * 512;
+    const l = 28 + rnd() * 22, a = 0.05 + rnd() * 0.12;
+    x.fillStyle = `hsla(${28 + rnd() * 14}, ${18 + rnd() * 18}%, ${l}%, ${a})`;
+    for (const [dx, dy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) { x.beginPath(); x.arc(px + dx, py + dy, r, 0, 7); x.fill(); }
+  }
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(20,14,8,${rnd() * 0.25})`; x.fillRect(rnd() * 512, rnd() * 512, 1.5, 1.5); }
+  return c;
+}

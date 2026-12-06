@@ -1,0 +1,183 @@
+{
+  "id": "exemple-heretique",
+  "name": "Cohorte de la Brèche",
+  "faction": "Légion hérétique",
+  "color": "#7a2222",
+  "notes": "Bande d’exemple, valeurs indicatives.",
+  "units": [
+    {
+      "id": "diacre",
+      "name": "Diacre Morvax",
+      "type": "Diacre hérétique",
+      "elite": true,
+      "cost": 70,
+      "move": 6,
+      "ranged": 0,
+      "melee": 2,
+      "armour": 1,
+      "base": 32,
+      "look": "officier",
+      "keywords": [
+        "CHEF",
+        "PEUR"
+      ],
+      "weapons": [
+        {
+          "name": "Pistolet",
+          "kind": "tir",
+          "range": 12,
+          "keywords": [
+            "PISTOLET"
+          ]
+        },
+        {
+          "name": "Hache d’exécution",
+          "kind": "cac",
+          "injury": 1,
+          "keywords": [
+            "ENCOMBRANT"
+          ]
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Sermon impie",
+          "type": "action",
+          "text": "Les figurines amies à 6” gagnent +1 DÉ à leur prochaine attaque au corps à corps ce tour."
+        }
+      ]
+    },
+    {
+      "id": "chasseur",
+      "name": "Le Boucher",
+      "type": "Chasseur de mort",
+      "elite": true,
+      "cost": 55,
+      "move": 7,
+      "ranged": -1,
+      "melee": 2,
+      "armour": 0,
+      "base": 32,
+      "look": "bete",
+      "keywords": [
+        "PEUR"
+      ],
+      "weapons": [
+        {
+          "name": "Paire de coutelas",
+          "kind": "cac",
+          "keywords": [
+            "BALAYAGE (2)"
+          ]
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Soif de sang",
+          "type": "passif",
+          "text": "Après une charge réussie, +1 DÉ BLESSURE à sa première attaque."
+        }
+      ]
+    },
+    {
+      "id": "lanceflamme",
+      "name": "Brûleur Sacc",
+      "type": "Hérétique au lance-flammes",
+      "cost": 50,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 1,
+      "base": 32,
+      "look": "lourd",
+      "weapons": [
+        {
+          "name": "Lance-flammes",
+          "kind": "tir",
+          "range": 8,
+          "keywords": [
+            "LANCE-FLAMMES",
+            "FEU",
+            "ASSAUT"
+          ]
+        },
+        {
+          "name": "Crosse",
+          "kind": "cac",
+          "hit": -1
+        }
+      ]
+    },
+    {
+      "id": "troupe1",
+      "name": "Hérétique Vosk",
+      "type": "Troupe hérétique",
+      "cost": 25,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 0,
+      "base": 32,
+      "look": "soldat",
+      "weapons": [
+        {
+          "name": "Fusil",
+          "kind": "tir",
+          "range": 24
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac"
+        }
+      ]
+    },
+    {
+      "id": "troupe2",
+      "name": "Hérétique Grell",
+      "type": "Troupe hérétique",
+      "cost": 25,
+      "move": 6,
+      "ranged": 0,
+      "melee": 0,
+      "armour": 0,
+      "base": 32,
+      "look": "soldat",
+      "weapons": [
+        {
+          "name": "Fusil",
+          "kind": "tir",
+          "range": 24
+        },
+        {
+          "name": "Baïonnette",
+          "kind": "cac"
+        }
+      ]
+    },
+    {
+      "id": "esclave",
+      "name": "Esclave de guerre",
+      "type": "Esclave",
+      "cost": 15,
+      "move": 6,
+      "ranged": -1,
+      "melee": 0,
+      "armour": 0,
+      "base": 25,
+      "look": "bete",
+      "weapons": [
+        {
+          "name": "Gourdin",
+          "kind": "cac"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Chair à canon",
+          "type": "passif",
+          "text": "Ne compte pas pour déclencher un test de Moral."
+        }
+      ]
+    }
+  ]
+}

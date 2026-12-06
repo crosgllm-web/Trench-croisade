@@ -1,0 +1,83 @@
+# Trench Croisade
+
+Simulateur de table en 3D pour jouer à **Trench Crusade**, dans l’esprit de Tabletop Simulator :
+table de 36” × 36”, caméra libre, figurines déplaçables librement, règle de mesure, cartes d’unités,
+capacités, résolution des tirs et des combats, journal de partie et **sauvegarde automatique**.
+
+Tout tourne dans le navigateur, sans serveur. Les parties sont enregistrées en continu dans le navigateur
+(localStorage) : on ferme l’onglet quand on veut, on retrouve la partie au même endroit en le rouvrant.
+
+## Lancer
+
+```bash
+npm install
+npm run dev
+```
+
+Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produit un site statique dans `dist/`
+(hébergeable tel quel, par exemple sur GitHub Pages).
+
+## Ce que fait la version actuelle
+
+- **Table 3D** en pouces, caméra libre (orbite, zoom, déplacement au clavier), vues prédéfinies, grille de 1” en option.
+- **Figurines** générées en 3D, sur socles à la bonne taille (32 mm, 40 mm…), aux couleurs de la bande.
+  Chaque profil peut recevoir **son propre modèle 3D** (`.glb`, `.gltf`, `.stl`, `.obj`) depuis sa carte : il est
+  mis à l’échelle automatiquement et gardé dans le navigateur.
+- **Déplacement libre** au glisser : cercles de Mouvement et de course, distance parcourue, alerte à 1” d’un ennemi.
+  Rotation avec R / Maj+R ou Alt + molette.
+- **Règle** (M) : mesure libre, ou socle à socle en partant/arrivant sur une figurine. Figurine sélectionnée + survol
+  d’une autre : distance socle à socle instantanée. Survol d’une arme sur la carte : cercles de portée courte/longue.
+- **Liste des unités** des deux bandes ; au survol la carte apparaît, au clic elle s’ouvre à droite avec ses commandes.
+- **Cartes** : caractéristiques, armes, mots-clés (définition au survol), équipement, capacités avec bouton « Utiliser »
+  (les capacités uniques sont barrées une fois utilisées). Les capacités adverses sont visibles de la même façon.
+- **Attaques** : « Tirer » / « Combattre » puis clic sur la cible. Distance, portée longue, couvert, hauteur, charge
+  plongeante, arme secondaire, PEUR, BLOCAGE, marqueurs Sang et Bénédiction, massacre, armure et mots-clés
+  d’arme sont pris en compte ; le résultat (Sang, À terre, Hors de combat) est appliqué à la cible.
+- **Tour de jeu** : phases, Initiative calculée (moins de figurines debout, sinon départage), fin de tour avec tests
+  de Moral automatiques (CHEF, Graal noir, Secouée, fuite).
+- **Automa** « Le Front sans joueur » : arbres de décision intégrés quand l’adversaire est joué par l’automa.
+- **Scénarios** I à XII (noms, pages, objectif de l’automa) et objectifs déplaçables sur la table.
+- Annuler / rétablir (Ctrl+Z / Ctrl+Y), plusieurs parties sauvegardées, export / import de partie en `.json`,
+  capture d’écran.
+
+## Bandes
+
+Deux bandes d’exemple sont fournies (valeurs indicatives, à remplacer). Pour jouer avec les tiennes,
+importe-les depuis le menu : le format et un message prêt à coller dans ton projet Claude sont dans
+[docs/FORMAT-BANDES.md](docs/FORMAT-BANDES.md).
+
+## Commandes
+
+| Action | Commande |
+|---|---|
+| Déplacer une figurine | clic gauche + glisser dessus |
+| Tourner la caméra | clic gauche + glisser dans le vide |
+| Déplacer la caméra | clic droit + glisser, ou ZQSD / WASD / flèches |
+| Zoom | molette |
+| Tourner la figurine | R / Maj+R, ou Alt + molette |
+| Règle | M |
+| Marquer activée | Espace |
+| Centrer sur la sélection | F |
+| Grille 1” | G |
+| Annuler / rétablir | Ctrl+Z / Ctrl+Y |
+| Sauvegarder tout de suite | Ctrl+S (la sauvegarde est de toute façon automatique) |
+
+## Organisation du code
+
+```
+src/
+  data/      types, bandes d’exemple, règles (mots-clés, scénarios, automa)
+  game/      état de partie, sauvegarde, annulation, dés et résolution des attaques
+  three/     scène 3D (table, caméra, glisser-déposer, mesure) et figurines
+  ui/        interface (listes, cartes, menus, panneaux)
+```
+
+## Feuille de route
+
+1. Décors : éléments posables (murs, barricades, cratères, bâtiments) et tranchées modulaires 36” (tuiles A à K),
+   avec hauteur, couvert et terrain difficile/dangereux.
+2. Ligne de vue calculée en 3D et détection automatique du couvert.
+3. Mise en place des scénarios du livre (zones de déploiement et objectifs exacts).
+4. Phase de campagne (pertes, promotions, progression, trésorerie).
+
+Aide de jeu non officielle. Trench Crusade est une marque de Factory Fortress Inc.

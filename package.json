@@ -1,0 +1,21 @@
+{
+  "name": "trench-croisade",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Simulateur de table 3D pour Trench Crusade : bandes, scénarios, mesure, sauvegarde automatique.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}
