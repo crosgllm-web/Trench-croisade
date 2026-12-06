@@ -47,14 +47,14 @@ export const TERRAIN: Record<TerrainKind, TerrainDef> = {
   muret: { label: 'Muret', w: 4, d: 0.5, h: 0.8, solid: true, help: 'Couvert ; se franchit librement (moins de 1”).' },
   sacs: { label: 'Sacs de sable', w: 4, d: 1, h: 0.9, solid: true, help: 'Couvert ; se franchit librement.' },
   barbeles: { label: 'Barbelés', w: 6, d: 1.2, h: 0.7, dangerous: true, help: 'TERRAIN DANGEREUX : jet risqué pour le traverser.' },
-  cratere: { label: 'Cratère', w: 5, d: 5, h: 0.6, round: true, difficult: true, help: 'TERRAIN DIFFICILE ; le rebord donne le couvert.' },
+  cratere: { label: 'Cratère', w: 5, d: 5, h: 0.4, round: true, difficult: true, help: 'TERRAIN DIFFICILE ; le rebord donne le couvert.' },
   decombres: { label: 'Décombres', w: 4, d: 3, h: 0.7, difficult: true, help: 'TERRAIN DIFFICILE ; couvert.' },
   bois: { label: 'Arbres morts', w: 7, d: 5, h: 3.5, difficult: true, solid: true, help: 'TERRAIN DIFFICILE ; les troncs gênent la vue.' },
   ruine: { label: 'Ruine', w: 6, d: 6, h: 3, climb: true, solid: true, help: 'Murs percés : couvert et vue partielle ; escalade pour passer les murs.' },
   'ruine-angle': { label: 'Ruine d’angle', w: 5, d: 5, h: 3, climb: true, solid: true, help: 'Deux murs en L.' },
   batiment: { label: 'Bâtiment', w: 5, d: 4, h: 4.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE ; bloque la vue.' },
   monument: { label: 'Monument', w: 2, d: 2, h: 3.5, impassable: true, help: 'TERRAIN INFRANCHISSABLE (statue, calvaire).' },
-  tranchee: { label: 'Tranchée', w: 8, d: 3, h: 1, solid: true, help: 'Parapets de sacs de sable des deux côtés : couvert ; se franchissent librement.' },
+  tranchee: { label: 'Tranchée', w: 8, d: 3, h: 0.35, solid: true, help: 'Creusée (0,7”) avec parapets de sacs de sable : une figurine dans la tranchée est à couvert ; les parapets se franchissent librement.' },
 };
 
 /** Boîte en coordonnées locales du décor (centre cx, cz ; demi-tailles hx, hz ; de y0 à y1). */
@@ -80,13 +80,18 @@ export function volumes(t: TerrainPiece): Vol[] {
     case 'decombres': return [box(0, 0, W * 0.8, D * 0.7, 0.6)];
     case 'batiment': return [box(0, 0, W, D, def.h)];
     case 'monument': return [box(0, 0, W * 0.6, D * 0.6, def.h)];
-    case 'tranchee': return [box(0, -D + 0.35, W, 0.35, def.h), box(0, D - 0.35, W, 0.35, def.h)];
+    case 'tranchee': {
+      // Parapets (paroi de terre + sacs de sable) et extrémités : du fond creusé au sommet des sacs.
+      const a = trenchLen(t), half = trenchHalf(t), top = def.h;
+      return [box(0, -D + 0.35, W, 0.35, top, -TRENCH_DEPTH), box(0, D - 0.35, W, 0.35, top, -TRENCH_DEPTH),
+        box(-(a + W) / 2, 0, (W - a) / 2 + 0.01, half, 0, -TRENCH_DEPTH), box((a + W) / 2, 0, (W - a) / 2 + 0.01, half, 0, -TRENCH_DEPTH)];
+    }
     case 'cratere': {
       // Rebord : huit segments bas autour du cercle.
       const r = W - 0.4, out: Vol[] = [];
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        out.push({ cx: Math.cos(a) * r, cz: Math.sin(a) * r, hx: 0.9, hz: 0.9, y0: 0, y1: def.h });
+        out.push({ cx: Math.cos(a) * r, cz: Math.sin(a) * r, hx: 0.9, hz: 0.9, y0: -0.55, y1: def.h });
       }
       return out;
     }
@@ -163,6 +168,64 @@ function segHitsVol(t: TerrainPiece, v: Vol, a: P3, b: P3): boolean {
 
 interface P3 { x: number; y: number; z: number }
 
+// --------------------------------------------------------------- relief
+// Tranchées et cratères sont creusés dans le sol : les figurines y sont plus bas.
+/** Profondeur d'une tranchée (pouces). */
+export const TRENCH_DEPTH = 0.7;
+/** Demi-largeur du fond de la tranchée (entre les deux parapets). */
+export const trenchHalf = (t: TerrainPiece) => Math.max(0.4, t.d / 2 - 0.7);
+/** Demi-longueur creusée. */
+export const trenchLen = (t: TerrainPiece) => t.w / 2 - 0.15;
+
+const smooth = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+
+/** Profil d'un cratère selon la distance normalisée au centre (0 = centre, 1 = bord). */
+export function craterProfile(q: number, ang = 0, seed = 0): number {
+  if (q >= 1) return 0;
+  const bowl = q < 0.8 ? -0.55 * (0.5 + 0.5 * Math.cos(Math.PI * q / 0.8)) : 0;
+  const wob = 1 + 0.3 * Math.sin(ang * 5 + seed) + 0.15 * Math.sin(ang * 11 + seed * 2.3);
+  const rim = 0.36 * wob * Math.exp(-(((q - 0.83) / 0.09) ** 2));
+  return (bowl + rim) * (q > 0.94 ? (1 - q) / 0.06 : 1);
+}
+
+export function seedNum(id: string) { const r = seeded(id); return r() * 100; }
+
+/** Contribution d'un décor à la hauteur du sol au point (x, z) du monde. */
+export function pieceHeight(t: TerrainPiece, x: number, z: number, seed: number): number {
+  const l = toLocal(t, x, z);
+  if (t.kind === 'tranchee') {
+    const a = trenchLen(t), b = trenchHalf(t);
+    if (Math.abs(l.x) > a + 0.2 || Math.abs(l.z) > b + 0.2) return 0;
+    const k = (1 - smooth(a, a + 0.18, Math.abs(l.x))) * (1 - smooth(b, b + 0.18, Math.abs(l.z)));
+    // Fond légèrement irrégulier (boue)
+    const mud = 0.04 * Math.sin(l.x * 3.1 + seed) * Math.sin(l.z * 4.7 + seed);
+    return -(TRENCH_DEPTH + mud) * k;
+  }
+  if (t.kind === 'cratere') {
+    const q = Math.hypot(l.x / (t.w / 2), l.z / (t.d / 2));
+    return craterProfile(q, Math.atan2(l.z, l.x), seed);
+  }
+  return 0;
+}
+
+export const reliefPieces = (terrain: TerrainPiece[] | undefined) => (terrain ?? []).filter(t => t.kind === 'tranchee' || t.kind === 'cratere');
+
+/** Signature des décors qui modifient le sol : on ne reconstruit que si elle change. */
+export function groundSig(terrain: TerrainPiece[] | undefined): string {
+  return reliefPieces(terrain).map(t => `${t.id}:${t.kind}:${t.x.toFixed(2)}:${t.z.toFixed(2)}:${t.rot.toFixed(3)}:${t.w}:${t.d}`).join('|');
+}
+
+/** Hauteur du sol (y) au point (x, z). */
+export function groundHeight(terrain: TerrainPiece[] | undefined, x: number, z: number): number {
+  let dig = 0, add = 0;
+  for (const t of reliefPieces(terrain)) {
+    const h = pieceHeight(t, x, z, seedNum(t.id));
+    if (t.kind === 'tranchee') dig = Math.min(dig, h); else add += h;
+  }
+  return dig + add;
+}
+
+
 // --------------------------------------------------------------- ligne de vue
 const radius = (g: GameState, m: MiniState) => (profileOf(g, m).base / 25.4) / 2;
 /** Hauteur approximative d'une figurine (À terre : couchée). */
@@ -188,9 +251,11 @@ export function sight(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a
   const ha = height(g, a), hb = height(g, b), ra = radius(g, a), rb = radius(g, b);
   const dx = b.x - ax, dz = b.z - az, len = Math.hypot(dx, dz) || 1;
   const px = -dz / len, pz = dx / len; // perpendiculaire
-  const eyes: P3[] = [-0.6, 0, 0.6].map(k => ({ x: ax + px * ra * k, y: ha * 0.88, z: az + pz * ra * k }));
+  // Les figurines au fond d'une tranchée ou d'un cratère sont plus bas.
+  const ga = groundHeight(terrain, ax, az), gb = groundHeight(terrain, b.x, b.z);
+  const eyes: P3[] = [-0.6, 0, 0.6].map(k => ({ x: ax + px * ra * k, y: ga + ha * 0.88, z: az + pz * ra * k }));
   const pts: P3[] = [];
-  for (const hy of [0.2, 0.55, 0.9]) for (const k of [-0.7, 0, 0.7]) pts.push({ x: b.x + px * rb * k, y: hb * hy, z: b.z + pz * rb * k });
+  for (const hy of [0.2, 0.55, 0.9]) for (const k of [-0.7, 0, 0.7]) pts.push({ x: b.x + px * rb * k, y: gb + hb * hy, z: b.z + pz * rb * k });
   const cand = terrain.filter(t => volumes(t).length);
   let seenCount = 0;
   const blockers = new Set<TerrainPiece>();
@@ -208,8 +273,8 @@ export function sight(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a
   let coverBy: TerrainPiece | undefined;
   if (seen > 0 && seen < 1) {
     for (const t of blockers) {
-      if (TERRAIN[t.kind].h < 0.5) continue;
-      if (volumes(t).some(v => v.y1 >= 0.5 && distToVol(t, v, b.x, b.z) <= rb + 0.6)) { coverBy = t; break; }
+      // Au moins ½” de haut par rapport au sol où se tient la cible, et à son contact.
+      if (volumes(t).some(v => v.y1 - Math.max(v.y0, gb) >= 0.5 && distToVol(t, v, b.x, b.z) <= rb + 0.6)) { coverBy = t; break; }
     }
   }
   return { seen, visible: seen > 0, cover: !!coverBy, coverBy };

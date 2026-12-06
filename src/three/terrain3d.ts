@@ -350,8 +350,9 @@ export function buildTerrain(t: TerrainPiece): THREE.Group {
       g.add(rubble(rnd, W * 0.8, D * 0.8, t.kind === 'ruine' ? 26 : 14, [M.brick, M.stoneDark, M.mortar]));
       g.add(looseBricks(rnd, W * 0.9, D * 0.9, t.kind === 'ruine' ? 20 : 10));
       // Poutres effondrées
-      const beam = box(W * 0.8, 0.22, 0.22, M.wood, 0, 0.9, 0);
-      beam.rotation.set(0.2, rnd() * 0.8, 0.45);
+      // (couchée au sol : un décor qui ne compte pas dans la ligne de vue ne doit pas la masquer)
+      const beam = box(W * 0.7, 0.22, 0.22, M.wood, 0, 0.2, 0);
+      beam.rotation.set(0, rnd() * 0.8, 0.06);
       g.add(beam);
       g.add(plank(rnd, 1.5, M.woodGrey, (rnd() - 0.5) * W * 0.5, 0.15, (rnd() - 0.5) * D * 0.5));
       break;
@@ -440,7 +441,7 @@ export function buildTerrain(t: TerrainPiece): THREE.Group {
       for (let i = 0; i < 3; i++) { const p = disc(0.25 + rnd() * 0.3, M.water, -dep + 0.07, rnd); p.position.x = (rnd() - 0.5) * 2 * a * 0.8; p.position.z = (rnd() - 0.5) * b; g.add(p); }
       // Parapets de sacs de sable sur les lèvres
       for (const s of [-1, 1]) {
-        const bags = sandbags(2 * a + 0.3, 2, 0.5, rnd);
+        const bags = sandbags(2 * a + 0.3, 1, 0.5, rnd);
         bags.position.z = s * (b + 0.42);
         g.add(bags);
       }
