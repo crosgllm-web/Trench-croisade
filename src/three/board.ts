@@ -11,6 +11,11 @@ import { activationToken, TOKEN_RADIUS } from './tokens';
 import { diceThemeFor } from './dice3d';
 import { sight, pathInfo, placementError, crossesEnemy, TERRAIN } from '../game/terrain';
 import { controller, objPos, CONTROL_RANGE } from '../game/objectives';
+import { groundGeometry, groundHeight, groundSig } from './ground';
+import { viewPrefs, onViewPrefs, type ViewPrefs } from './viewprefs';
+
+/** Calques : 2 = décors (occultants), 3 = figurines (silhouettes). */
+const L_TERRAIN = 2, L_MINI = 3;
 
 export type Tool = 'select' | 'measure' | 'target';
 export type MoveKind = 'deplacement' | 'course' | 'charge' | 'repli' | 'libre';
@@ -76,6 +81,13 @@ export class Board {
   private measure: { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; line: THREE.Line; label: CSS2DObject; active: boolean } | null = null;
   private keys = new Set<string>();
   private host: HTMLElement;
+  private sun!: THREE.DirectionalLight;
+  private hemi!: THREE.HemisphereLight;
+  private ground!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  private groundKey = '';
+  private vp: ViewPrefs = viewPrefs();
+  private depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  private silMat = new THREE.MeshBasicMaterial({ color: '#9fd0ff', transparent: true, opacity: 0.38, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false });
 
   constructor(host: HTMLElement, private ev: BoardEvents) {
     this.host = host;
@@ -113,14 +125,16 @@ export class Board {
     this.resize();
     this.bindInput();
     this.renderer.setAnimationLoop(() => this.frame());
+    onViewPrefs(p => { this.vp = p; });
   }
 
   // -------------------------------------------------------------------- monde
   private buildWorld() {
     this.scene.background = new THREE.Color('#15120e');
     this.scene.fog = new THREE.Fog('#15120e', 70, 160);
-    this.scene.add(new THREE.HemisphereLight('#d8cdb8', '#2b2217', 0.9));
-    const sun = new THREE.DirectionalLight('#fff1d6', 2.2);
+    this.hemi = new THREE.HemisphereLight('#d8cdb8', '#2b2217', 0.9);
+    this.scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight('#fff1d6', 2.2);
     sun.position.set(TABLE_SIZE * 0.2, 40, TABLE_SIZE * 0.1);
     sun.target.position.set(TABLE_SIZE / 2, 0, TABLE_SIZE / 2);
     sun.castShadow = true;
@@ -128,6 +142,7 @@ export class Board {
     const c = sun.shadow.camera as THREE.OrthographicCamera;
     c.left = -30; c.right = 30; c.top = 30; c.bottom = -30; c.near = 1; c.far = 120;
     sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
     this.scene.add(sun, sun.target);
 
     // Plateau : boue texturée procédurale
@@ -136,18 +151,21 @@ export class Board {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(3, 3);
     tex.anisotropy = 8;
+    // Plateau : champ de hauteur (creusé par les tranchées et les cratères) posé sur un caisson
+    this.ground = new THREE.Mesh(groundGeometry([]), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+    this.ground.receiveShadow = this.ground.castShadow = true;
+    this.ground.name = 'table';
+    this.scene.add(this.ground);
     const table = new THREE.Mesh(new THREE.BoxGeometry(TABLE_SIZE, 1, TABLE_SIZE),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
-    table.position.set(TABLE_SIZE / 2, -0.5, TABLE_SIZE / 2);
-    table.receiveShadow = true;
-    table.name = 'table';
+      new THREE.MeshStandardMaterial({ color: '#241b13', roughness: 1 }));
+    table.position.set(TABLE_SIZE / 2, -2.3, TABLE_SIZE / 2);
     this.scene.add(table);
     // Cadre en bois
     const wood = new THREE.MeshStandardMaterial({ color: '#3a2716', roughness: 0.7 });
     const t = 0.8, L = TABLE_SIZE + 2 * t;
     for (const [x, z, w, d] of [[TABLE_SIZE / 2, -t / 2, L, t], [TABLE_SIZE / 2, TABLE_SIZE + t / 2, L, t], [-t / 2, TABLE_SIZE / 2, t, TABLE_SIZE], [TABLE_SIZE + t / 2, TABLE_SIZE / 2, t, TABLE_SIZE]] as const) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 1.4, d), wood);
-      b.position.set(x, -0.45, z); b.castShadow = b.receiveShadow = true; this.scene.add(b);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 2.6, d), wood);
+      b.position.set(x, -1.05, z); b.castShadow = b.receiveShadow = true; this.scene.add(b);
     }
     // Sol de la pièce
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#1d1813', roughness: 1 }));
@@ -182,8 +200,47 @@ export class Board {
       if (mv.lengthSq()) { mv.normalize().multiplyScalar(step); this.camera.position.add(mv); this.controls.target.add(mv); }
     }
     this.controls.update();
+    this.updateLight();
     this.renderer.render(this.scene, this.camera);
+    if (this.vp.xray && this.views.size && this.terrainViews.size) this.renderSilhouettes();
     this.labels.render(this.scene, this.camera);
+  }
+
+  /** Oriente le soleil : fixe, ou du côté de la caméra pour éclairer ce que l'on regarde. */
+  private updateLight() {
+    const p = this.vp, c = TABLE_SIZE / 2;
+    let az = p.az * Math.PI / 180;
+    if (p.follow) {
+      const d = this.camera.position.clone().sub(this.controls.target);
+      az += Math.atan2(d.x, d.z);
+    }
+    const el = Math.max(10, Math.min(89, p.el)) * Math.PI / 180;
+    this.sun.position.set(c + Math.sin(az) * Math.cos(el) * 50, Math.sin(el) * 50, c + Math.cos(az) * Math.cos(el) * 50);
+    this.sun.intensity = 2.2 * p.power;
+    this.hemi.intensity = 0.9 * (0.5 + 0.5 * p.power);
+  }
+
+  /** Silhouettes des figurines masquées par un décor (dessinées par-dessus, à travers). */
+  private renderSilhouettes() {
+    const r = this.renderer, sc = this.scene;
+    for (const v of this.views.values()) if (v.root.visible) v.body.traverse(o => { if ((o as THREE.Mesh).isMesh) o.layers.enable(L_MINI); });
+    const bg = sc.background;
+    r.autoClear = false; r.shadowMap.autoUpdate = false; sc.background = null;
+    r.clearDepth();
+    this.camera.layers.set(L_TERRAIN); sc.overrideMaterial = this.depthMat; r.render(sc, this.camera);
+    this.camera.layers.set(L_MINI); sc.overrideMaterial = this.silMat; r.render(sc, this.camera);
+    this.camera.layers.set(0); sc.overrideMaterial = null; sc.background = bg;
+    r.autoClear = true; r.shadowMap.autoUpdate = true;
+  }
+
+  /** Hauteur du sol (fond des tranchées, cratères). */
+  groundAt(x: number, z: number) { return groundHeight(this.g?.terrain, x, z); }
+
+  private syncGround(g: GameState) {
+    const k = groundSig(g.terrain);
+    if (k === this.groundKey) return;
+    this.groundKey = k;
+    groundGeometry(g.terrain, this.ground.geometry);
   }
 
   cameraState(): GameState['camera'] {
@@ -273,7 +330,7 @@ export class Board {
     const g = this.g!;
     const p = profileOf(g, m);
     v.root.visible = !m.ooa;
-    v.root.position.set(m.x, 0, m.z);
+    v.root.position.set(m.x, this.groundAt(m.x, m.z), m.z);
     v.root.rotation.y = m.rot;
     // Couchée si À terre
     v.body.rotation.set(m.down ? -Math.PI / 2 : 0, 0, 0);
@@ -332,7 +389,7 @@ export class Board {
       }
       const pos = objPos(g, o);
       v.visible = !o.gone;
-      v.position.set(pos.x, o.carrier ? 1.4 : 0, pos.z);
+      v.position.set(pos.x, this.groundAt(pos.x, pos.z) + (o.carrier ? 1.4 : 0), pos.z);
       const ctl = controller(g, o);
       const col = ctl == null ? '#c9b37a' : g.sides[ctl].warband.color;
       ((v.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(col);
@@ -360,6 +417,7 @@ export class Board {
         const grp = new THREE.Group();
         grp.userData.terrain = t.id;
         grp.add(buildTerrain(t));
+        grp.traverse(o => { if ((o as THREE.Mesh).isMesh) o.layers.enable(L_TERRAIN); });
         v = { grp, sig };
         this.terrainViews.set(t.id, v);
         this.terrainGroup.add(grp);
@@ -372,6 +430,7 @@ export class Board {
       else if (this.editTerrain) { const o = outline(t, '#7d8f6a'); o.name = 'outline'; v.grp.add(o); }
     }
     for (const [id, v] of this.terrainViews) if (!alive.has(id)) { this.terrainGroup.remove(v.grp); this.terrainViews.delete(id); }
+    this.syncGround(g);
   }
 
   setEditTerrain(on: boolean) {
@@ -573,7 +632,7 @@ export class Board {
       if (Math.hypot(x - this.drag.sx, z - this.drag.sz) > 0.05) this.drag.moved = true;
       if (this.drag.uid) {
         const v = this.views.get(this.drag.uid)!;
-        v.root.position.set(x, 0.25, z);
+        v.root.position.set(x, this.groundAt(x, z) + 0.25, z);
         this.drawMoveGuide(this.drag.uid, x, z);
       } else if (this.drag.obj) {
         this.objViews.get(this.drag.obj)!.position.set(x, 0, z);
@@ -600,9 +659,9 @@ export class Board {
       if (d.uid) {
         const v = this.views.get(d.uid)!;
         const m = this.g.minis.find(x => x.uid === d.uid)!;
-        v.root.position.y = 0;
+        v.root.position.y = this.groundAt(v.root.position.x, v.root.position.z);
         if (d.moved) this.ev.moved(d.uid, v.root.position.x, v.root.position.z, m.rot, Math.hypot(v.root.position.x - d.sx, v.root.position.z - d.sz), d.max != null);
-        else v.root.position.set(m.x, 0, m.z);
+        else v.root.position.set(m.x, this.groundAt(m.x, m.z), m.z);
       } else if (d.obj && d.moved) {
         const v = this.objViews.get(d.obj)!;
         this.ev.objectiveMoved(d.obj, v.position.x, v.position.z);
@@ -738,8 +797,9 @@ export class Board {
     return new Promise(res => {
       const step = () => {
         const k = Math.min(1, (performance.now() - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-        v.root.position.set(sx + (x - sx) * e, 0.2 * Math.sin(Math.PI * k), sz + (z - sz) * e);
-        if (k < 1) requestAnimationFrame(step); else { v.root.position.y = 0; res(); }
+        const px = sx + (x - sx) * e, pz = sz + (z - sz) * e;
+        v.root.position.set(px, this.groundAt(px, pz) + 0.2 * Math.sin(Math.PI * k), pz);
+        if (k < 1) requestAnimationFrame(step); else { v.root.position.y = this.groundAt(x, z); res(); }
       };
       step();
     });

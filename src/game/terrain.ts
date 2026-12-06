@@ -122,7 +122,7 @@ export function volumes(t: TerrainPiece): Vol[] {
 }
 
 // ------------------------------------------------------------------ géométrie
-const toLocal = (t: TerrainPiece, x: number, z: number) => {
+export const toLocal = (t: TerrainPiece, x: number, z: number) => {
   const dx = x - t.x, dz = z - t.z, c = Math.cos(-t.rot), s = Math.sin(-t.rot);
   return { x: dx * c - dz * s, z: dx * s + dz * c };
 };

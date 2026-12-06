@@ -14,6 +14,7 @@ import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import { Builder, draftOf, deleteDraft, starterWarbands } from './builder';
 import { attackSound, sfxPrefs, setSfxPrefs } from './sfx';
+import { viewPrefs, setViewPrefs } from '../three/viewprefs';
 import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary, scenarioGoal } from '../game/objectives';
 import type { Warband } from '../data/types';
 
@@ -36,6 +37,7 @@ export class App {
 
   constructor() {
     document.body.innerHTML = LAYOUT;
+    queueMicrotask(() => this.syncViewButtons());
     this.board = new Board($('#viewport'), {
       select: uid => this.select(uid),
       hover: uid => this.hoverPreview(uid),
@@ -111,6 +113,8 @@ export class App {
     $('#listFoot').innerHTML = `${minis.length} figurines · ${total} ducats${g.sides[this.listSide].warband.notes ? `<br><span>${esc(g.sides[this.listSide].warband.notes)}</span>` : ''}`;
   }
 
+  syncViewButtons() { $('#btnXray').classList.toggle('on', viewPrefs().xray); }
+
   renderRight(g: GameState) {
     $$('.rtab').forEach(b => b.classList.toggle('on', b.dataset.tab === this.rightTab));
     $<HTMLButtonElement>('.rtab[data-tab=automa]').hidden = !g.sides.some(s => s.control === 'automa');
@@ -123,7 +127,14 @@ export class App {
       body.innerHTML = `<ol class="log">${g.log.slice().reverse().map(e => `<li class="${e.kind ?? ''}"><span>T${e.turn}</span>${esc(e.text).replace(/\n/g, '<br>')}</li>`).join('')}</ol>`;
     } else if (this.rightTab === 'des') {
       const pr = dicePrefs();
-      body.innerHTML = DICE_PANEL.replace('%PREFS%', `<section><h4>Dés 3D</h4>
+      const vp = viewPrefs();
+      body.innerHTML = DICE_PANEL.replace('%PREFS%', `<section><h4>Lumière et vue</h4>
+        <label><input type="checkbox" id="pFollow" ${vp.follow ? 'checked' : ''}> La lumière suit la caméra (éclaire ce que je regarde)</label>
+        <label>${vp.follow ? 'Décalage' : 'Orientation'} <input type="range" id="pAz" min="-180" max="180" step="5" value="${vp.az}"></label>
+        <label>Hauteur du soleil <input type="range" id="pEl" min="15" max="89" step="1" value="${vp.el}"></label>
+        <label>Intensité <input type="range" id="pPow" min="0.4" max="1.8" step="0.05" value="${vp.power}"></label>
+        <label><input type="checkbox" id="pXray" ${vp.xray ? 'checked' : ''}> Silhouettes des figurines cachées derrière les décors</label>
+        <h4>Dés 3D</h4>
         <label><input type="checkbox" id="pDice" ${pr.enabled ? 'checked' : ''}> Lancer les dés en 3D sur la table</label>
         <label><input type="checkbox" id="pSound" ${pr.sound ? 'checked' : ''}> Son de roulement</label>
         <label>Volume <input type="range" id="pVol" min="0" max="1" step="0.05" value="${pr.volume}"></label>
@@ -862,7 +873,7 @@ export class App {
         : [{ r: (w.range ?? 0) / 2, color: '#bfe08a', label: `${(w.range ?? 0) / 2}” courte` }, { r: w.range ?? 0, color: '#f0b35a', label: `${w.range}” longue` }]);
     });
     $('#rightBody').addEventListener('mouseleave', () => this.board.showRanges(null, []));
-    $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); if (t.id === 'pSfxVol') setSfxPrefs({ volume: +t.value }); });
+    $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); if (t.id === 'pSfxVol') setSfxPrefs({ volume: +t.value }); if (t.id === 'pAz') setViewPrefs({ az: +t.value }); if (t.id === 'pEl') setViewPrefs({ el: +t.value }); if (t.id === 'pPow') setViewPrefs({ power: +t.value }); });
     $('#rightBody').addEventListener('change', e => {
       const t = e.target as HTMLInputElement;
       if (t.id === 'aiDelay') { setAiPrefs({ delay: +t.value }); return; }
@@ -943,6 +954,8 @@ export class App {
     if ((el = d('.near [data-uid]'))) { this.hoverPreview(null); this.select(el.dataset.uid!); return; }
     if ((el = d('.rtab'))) { this.rightTab = el.dataset.tab as App['rightTab']; this.renderRight(g); return; }
     if ((el = d('[data-tool]'))) { const tl = el.dataset.tool as 'select' | 'measure'; this.board.setTool(tl); this.setToolButtons(); return; }
+    if (d('#btnLight')) { this.rightTab = 'des'; this.renderRight(g); return; }
+    if (d('#btnXray')) { setViewPrefs({ xray: !viewPrefs().xray }); this.syncViewButtons(); if (this.rightTab === 'des') this.renderRight(g); return; }
     if (d('#btnGrid')) { this.board.setGrid(!this.board.showGrid); d('#btnGrid')!.classList.toggle('on', this.board.showGrid); return; }
     if ((el = d('[data-view]'))) { const v = el.dataset.view!; this.board.viewFrom(v === 'top' ? 'top' : (+v as 0 | 1)); return; }
     if (d('#btnUndo')) { store.undo(); return; }
@@ -974,6 +987,8 @@ export class App {
     if ((el = d('#pDice'))) { setDicePrefs({ enabled: (el as HTMLInputElement).checked }); return; }
     if ((el = d('#pSound'))) { setDicePrefs({ sound: (el as HTMLInputElement).checked }); return; }
     if ((el = d('#pSfx'))) { setSfxPrefs({ on: (el as HTMLInputElement).checked }); return; }
+    if ((el = d('#pFollow'))) { setViewPrefs({ follow: (el as HTMLInputElement).checked, az: (el as HTMLInputElement).checked ? 30 : 200 }); this.renderRight(g); return; }
+    if ((el = d('#pXray'))) { setViewPrefs({ xray: (el as HTMLInputElement).checked }); this.syncViewButtons(); return; }
 
     // Carte d'unité
     const sel = this.board.selected;
@@ -1123,6 +1138,8 @@ const LAYOUT = `
       <button data-tool="select" class="sm on" title="Sélection et déplacement">✋</button>
       <button data-tool="measure" class="sm" title="Règle (M)">📏</button>
       <button id="btnGrid" class="sm" title="Grille 1” (G)">#</button>
+      <button id="btnLight" class="sm" title="Orienter la lumière">☀</button>
+      <button id="btnXray" class="sm" title="Silhouettes à travers les décors">👁</button>
       <button id="btnObjective" class="sm" title="Ajouter un objectif">◆+</button>
       <button id="btnClearObj" class="sm" title="Retirer les objectifs">◆✕</button>
       <button data-view="0" class="sm" title="Vue de mon côté">⬇</button>
@@ -1144,7 +1161,7 @@ const LAYOUT = `
   <aside id="right">
     <nav class="rtabs">
       <button class="rtab" data-tab="carte">Carte</button>
-      <button class="rtab" data-tab="des">Dés</button>
+      <button class="rtab" data-tab="des">Options</button>
       <button class="rtab" data-tab="journal">Journal</button>
       <button class="rtab" data-tab="decors">Décors</button>
       <button class="rtab" data-tab="automa">Automa</button>
