@@ -314,7 +314,7 @@ export class AI {
       this.app.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
         <p class="verdict ${r.effect === 'hdc' ? 'bad' : r.effect ? 'mid' : 'good'}">${r.effect ? esc(injuryLabel(r.injuryTotal!)) : esc(outcomeLabel[r.outcome])}</p>
         <p class="small">Attaque de l’IA, appliquée. Ctrl+Z pour annuler.</p>
-        <div class="row"><button class="primary" data-close>OK</button></div>`);
+        <div class="row"><button class="primary" data-close>OK</button></div>`, false, true);
       await this.app.waitModal();
     } finally {
       this.app.board.clearAttack();

@@ -598,7 +598,7 @@ export class App {
         <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${bless}" min="0" max="${tgt.blessing}"></label>
         <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? chk(!!ai?.massacre) : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
         <div class="row"><button class="primary" type="submit">Lancer</button>${ai ? '' : '<button type="button" data-close>Annuler</button>'}</div>
-      </form>`, !!ai);
+      </form>`, !!ai, !!ai);
     return new Promise(res => {
       let done = false;
       $('#atk').addEventListener('submit', e => {
@@ -853,9 +853,18 @@ export class App {
     a.click();
   }
 
-  modal(html: string, locked = false) {
+  /**
+   * `docked` : petite fenêtre posée dans un coin de la table, sans fond sombre,
+   * pour pouvoir tourner la caméra, mesurer, survoler pendant qu'elle est ouverte.
+   */
+  modal(html: string, locked = false, docked = false) {
     const m = $('#modal');
-    m.innerHTML = `<div class="dialog">${locked ? '' : '<button class="x" data-close>✕</button>'}${html}</div>`;
+    m.innerHTML = `<div class="dialog">${docked ? '<button class="fold" data-fold title="Réduire / déplier">–</button>' : ''}${locked ? '' : '<button class="x" data-close>✕</button>'}${html}</div>`;
+    m.classList.toggle('docked', docked);
+    if (docked) {
+      const r = $('#viewport').getBoundingClientRect();
+      Object.assign(m.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` });
+    } else m.removeAttribute('style');
     m.hidden = false;
     m.dataset.locked = locked ? '1' : '';
   }
@@ -963,6 +972,7 @@ export class App {
     const d = (sel: string) => t.closest(sel) as HTMLElement | null;
     let el: HTMLElement | null;
 
+    if ((el = d('[data-fold]'))) { const dl = el.closest('.dialog')!; dl.classList.toggle('folded'); el.textContent = dl.classList.contains('folded') ? '+' : '–'; return; }
     if (d('[data-close]') || (t.id === 'modal' && !$('#modal').dataset.locked)) { this.closeModal(); return; }
     if ((el = d('[data-load]'))) { const s = readSave(el.dataset.load!); if (s) this.open(s); return; }
     if ((el = d('[data-del]'))) { if (confirm('Supprimer cette partie ?')) { deleteSave(el.dataset.del!); this.showMenu(); } return; }
