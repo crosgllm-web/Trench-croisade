@@ -393,7 +393,7 @@ function plainTheme(color: string): DiceTheme {
 }
 
 /** Symbole de faction dessiné sur la face 1 (128 × 128). */
-function drawSymbol(x: CanvasRenderingContext2D, sym: DiceTheme['symbol'], color: string, body: string) {
+export function drawSymbol(x: CanvasRenderingContext2D, sym: DiceTheme['symbol'], color: string, body: string) {
   x.save();
   x.fillStyle = color; x.strokeStyle = color; x.lineCap = 'round'; x.lineJoin = 'round';
   x.translate(64, 64);

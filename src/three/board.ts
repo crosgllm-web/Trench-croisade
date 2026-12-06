@@ -6,6 +6,8 @@ import { TABLE_SIZE, profileOf, baseRadius } from '../game/state';
 import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
 import { buildTerrain, outline } from './terrain3d';
+import { activationToken, TOKEN_RADIUS } from './tokens';
+import { diceThemeFor } from './dice3d';
 import { sight, pathInfo, TERRAIN } from '../game/terrain';
 
 export type Tool = 'select' | 'measure' | 'target';
@@ -290,6 +292,13 @@ export class Board {
     };
     tok(m.blood, '#a01818', 0.6);
     tok(m.blessing, '#e2b93b', 2.5);
+    // Jeton d'activation, à droite du socle
+    if (m.activated && !m.ooa) {
+      const t = activationToken(diceThemeFor(g.sides[m.side].warband.faction));
+      t.position.x = r + TOKEN_RADIUS + 0.12; t.position.z = -0.15;
+      t.rotation.y = 0.3;
+      v.markers.add(t);
+    }
     v.markers.rotation.y = -m.rot; // les jetons restent du même côté à l'écran
     const status = [m.down ? 'À terre' : '', m.activated ? 'activée' : ''].filter(Boolean).join(' · ');
     v.label.element.innerHTML = `<b>${esc(p.name)}</b>${status ? `<span>${status}</span>` : ''}`;

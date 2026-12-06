@@ -32,6 +32,8 @@ Puis ouvrir l’adresse affichée (http://localhost:5173). `npm run build` produ
   LOURD sans mouvement ; RECHARGEMENT et jet risqué raté terminent l’activation ; une figurine À terre se relève
   avec un Mouvement réduit de moitié. Le déplacement déclaré est limité au cercle autorisé, et refusé s’il finit à
   1” d’un ennemi (sauf charge) ou, pour un repli, à 1” ou moins.
+- **Jeton d’activation** : une figurine activée reçoit à côté de son socle un jeton sculpté (bordure, épines, crânes)
+  avec le symbole de sa faction en relief, aux couleurs de la bande.
 - **Placement libre** : Maj + glisser (déploiement, corrections), et un volet « Hors activation » sur la carte pour
   les attaques de réaction. Rotation avec R / Maj+R ou Alt + molette.
 - **Dés 3D** à la manière de Dice So Nice : vraie physique, son de roulement, dés gardés mis en évidence, dés aux
