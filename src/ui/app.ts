@@ -13,6 +13,7 @@ import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, imp
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import { Builder, draftOf, deleteDraft, starterWarbands } from './builder';
+import { attackSound, sfxPrefs, setSfxPrefs } from './sfx';
 import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary, scenarioGoal } from '../game/objectives';
 import type { Warband } from '../data/types';
 
@@ -126,6 +127,9 @@ export class App {
         <label><input type="checkbox" id="pDice" ${pr.enabled ? 'checked' : ''}> Lancer les dés en 3D sur la table</label>
         <label><input type="checkbox" id="pSound" ${pr.sound ? 'checked' : ''}> Son de roulement</label>
         <label>Volume <input type="range" id="pVol" min="0" max="1" step="0.05" value="${pr.volume}"></label>
+        <h4>Bruitages</h4>
+        <label><input type="checkbox" id="pSfx" ${sfxPrefs().on ? 'checked' : ''}> Sons de tir et de combat</label>
+        <label>Volume <input type="range" id="pSfxVol" min="0" max="1" step="0.05" value="${sfxPrefs().volume}"></label>
         <p class="small">Clic sur les dés pour passer l’animation.</p></section>`);
     } else if (this.rightTab === 'decors') {
       body.innerHTML = this.terrainPanel(g);
@@ -588,6 +592,7 @@ export class App {
     const title = `${profileOf(g, att).name} ${w.kind === 'cac' ? 'attaque' : 'tire sur'} ${pt.name} (${w.name})`;
     {
       const th = this.theme(att.side);
+      attackSound(w);
       await this.dice.roll([...(r.hit ? [diceGroup(r.hit, `${title} : jet de résolution`, th)] : []),
         ...(r.injury ? [diceGroup(r.injury, `Jet de blessure contre ${pt.name}${r.massacre ? ' (massacre)' : ''}`, th)] : [])]);
       const reload = inAct && hasKw(w, 'RECHARGEMENT');
@@ -857,7 +862,7 @@ export class App {
         : [{ r: (w.range ?? 0) / 2, color: '#bfe08a', label: `${(w.range ?? 0) / 2}” courte` }, { r: w.range ?? 0, color: '#f0b35a', label: `${w.range}” longue` }]);
     });
     $('#rightBody').addEventListener('mouseleave', () => this.board.showRanges(null, []));
-    $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); });
+    $('#rightBody').addEventListener('input', e => { const t = e.target as HTMLInputElement; if (t.id === 'pVol') setDicePrefs({ volume: +t.value }); if (t.id === 'pSfxVol') setSfxPrefs({ volume: +t.value }); });
     $('#rightBody').addEventListener('change', e => {
       const t = e.target as HTMLInputElement;
       if (t.id === 'aiDelay') { setAiPrefs({ delay: +t.value }); return; }
@@ -968,6 +973,7 @@ export class App {
     if (d('#aiStep')) { void this.ai.playOne(); return; }
     if ((el = d('#pDice'))) { setDicePrefs({ enabled: (el as HTMLInputElement).checked }); return; }
     if ((el = d('#pSound'))) { setDicePrefs({ sound: (el as HTMLInputElement).checked }); return; }
+    if ((el = d('#pSfx'))) { setSfxPrefs({ on: (el as HTMLInputElement).checked }); return; }
 
     // Carte d'unité
     const sel = this.board.selected;
