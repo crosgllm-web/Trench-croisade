@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { FACTIONS, MERCS } from './data/catalogue';
 import { fromRegistre, type Registre } from './data/registre';
 import type { UnitProfile } from './data/types';
-import { makeBase, proceduralFigure } from './three/figures';
+import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel } from './three/figures';
 import { designKey } from './three/minis/designs';
 
 const WIKI = 'https://static.wikia.nocookie.net/trench-crusade/images/';
@@ -77,22 +77,35 @@ for (const b of fromRegistre(reg).bands) for (const p of b.units) {
 const W = 300, Hh = 340;
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1.5); renderer.setSize(W, Hh);
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.5; renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 scene.add(new THREE.HemisphereLight('#d8cdb8', '#2b2217', 1.0));
 const sun = new THREE.DirectionalLight('#fff1d6', 2.4); sun.position.set(3, 6, -4); sun.castShadow = true; scene.add(sun);
-const rim = new THREE.DirectionalLight('#9ab0ff', 0.8); rim.position.set(-4, 3, 4); scene.add(rim);
+const rim = new THREE.DirectionalLight('#9ab0ff', 1.2); rim.position.set(-4, 3, 4); scene.add(rim);
+const fill = new THREE.DirectionalLight('#ffe8c8', 1.0); fill.position.set(-3, 2, -5); scene.add(fill);
 const cam = new THREE.PerspectiveCamera(30, W / Hh, 0.05, 100);
 
-interface Card { e: Entry; ctx: CanvasRenderingContext2D; model: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; visible: boolean }
+interface Card { e: Entry; ctx: CanvasRenderingContext2D; model: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; visible: boolean; tag: HTMLElement }
 const cards: Card[] = [];
 
 function buildModel(e: Entry): THREE.Group {
   const color = COLORS[e.fac] ?? '#8a7a5a';
   const g = new THREE.Group();
   g.add(makeBase(e.p.base, color, e.p.baseW));
-  const fig = proceduralFigure(e.p, color); fig.position.y = 0.12; g.add(fig);
+  const fig = proceduralFigure(e.p, color); fig.position.y = 0.12; fig.name = 'fig'; g.add(fig);
   return g;
+}
+
+/** Remplace la figurine générée par le modèle importé pour ce type d'unité (ou la rétablit). */
+async function refreshCustom(c: Card) {
+  const key = 'unit:' + c.e.key;
+  invalidateModel(key);
+  const obj = (await getModel(key)) ? await loadCustomModel(key, c.e.p, COLORS[c.e.fac] ?? '#8a7a5a') : null;
+  const old = c.model.getObjectByName('fig'); if (old) c.model.remove(old);
+  const fig = (obj as THREE.Group | null) ?? proceduralFigure(c.e.p, COLORS[c.e.fac] ?? '#8a7a5a');
+  fig.position.y = 0.12; fig.name = 'fig'; c.model.add(fig);
+  const box = new THREE.Box3().setFromObject(c.model); box.getSize(c.size); box.getCenter(c.center);
+  c.tag.textContent = obj ? 'Modèle importé' : '';
 }
 
 // ------------------------------------------------------------- avis
@@ -129,21 +142,30 @@ for (const e of entries) {
       <div class="art">${art ? `<a href="${art[0]}" target="_blank" rel="noreferrer"><img loading="lazy" referrerpolicy="no-referrer" src="${art[0]}" alt=""></a>` : 'Aucune illustration trouvée'}</div></div>
     <div class="meta"><b>${e.name}</b><small>${e.socle} · ${e.key}</small></div>
     <div class="src">${art ? art[1] : ''}</div>
-    <div class="vote"><button data-v="ok">✓ Validé</button><button data-v="ko">✗ À revoir</button><input placeholder="Commentaire…" value="${(f.c ?? '').replace(/"/g, '&quot;')}"></div>`;
-  card.querySelectorAll<HTMLButtonElement>('button').forEach(b => b.onclick = () => {
+    <div class="vote"><button data-v="ok">✓ Validé</button><button data-v="ko">✗ À revoir</button><label class="imp" title="Fichier STL, GLB ou OBJ (ex. MyMiniFactory) : il remplace ce modèle partout dans le jeu">Importer 3D<input type="file" accept=".stl,.glb,.gltf,.obj" hidden></label><button data-act="rot" title="Tourner le modèle importé d’un demi-tour">↻</button><button data-act="del" title="Revenir au modèle généré">✕</button><em class="tag"></em><input placeholder="Commentaire…" value="${(f.c ?? '').replace(/"/g, '&quot;')}"></div>`;
+  card.querySelectorAll<HTMLButtonElement>('button[data-v]').forEach(b => b.onclick = () => {
     const v = b.dataset.v as 'ok' | 'ko';
     fb[id] = { ...fb[id], v: fb[id]?.v === v ? undefined : v };
     card.classList.remove('ok', 'ko'); if (fb[id].v) card.classList.add(fb[id].v!);
     saveFb();
   });
-  card.querySelector('input')!.onchange = ev => { fb[id] = { ...fb[id], c: (ev.target as HTMLInputElement).value }; saveFb(); };
+  card.querySelector<HTMLInputElement>('input[placeholder]')!.onchange = ev => { fb[id] = { ...fb[id], c: (ev.target as HTMLInputElement).value }; saveFb(); };
   const img = card.querySelector('img');
   if (img) img.onerror = () => { img.parentElement!.parentElement!.innerHTML = `<span>Image bloquée par le site — <a href="${art![0]}" target="_blank" rel="noreferrer">ouvrir l’illustration</a></span>`; };
   grid!.append(card);
   const canvas = card.querySelector('canvas')!;
   const model = buildModel(e);
   const box = new THREE.Box3().setFromObject(model);
-  cards.push({ e, ctx: canvas.getContext('2d')!, model, size: box.getSize(new THREE.Vector3()), center: box.getCenter(new THREE.Vector3()), visible: false });
+  const c: Card = { e, ctx: canvas.getContext('2d')!, model, size: box.getSize(new THREE.Vector3()), center: box.getCenter(new THREE.Vector3()), visible: false, tag: card.querySelector('.tag')! };
+  cards.push(c);
+  const ukey = 'unit:' + e.key;
+  card.querySelector<HTMLInputElement>('input[type=file]')!.onchange = async ev => {
+    const file = (ev.target as HTMLInputElement).files?.[0]; if (!file) return;
+    await putModel(ukey, { name: file.name, ext: file.name.split('.').pop()!.toLowerCase(), data: await file.arrayBuffer() });
+    await refreshCustom(c);
+  };
+  card.querySelector<HTMLButtonElement>('[data-act=rot]')!.onclick = async () => { const m = await getModel(ukey); if (!m) return; m.rotY = ((m.rotY ?? 0) + Math.PI) % (Math.PI * 2); await putModel(ukey, m); await refreshCustom(c); };
+  card.querySelector<HTMLButtonElement>('[data-act=del]')!.onclick = async () => { await deleteModel(ukey); await refreshCustom(c); };
   io.observe(canvas);
 }
 filter.onchange = () => root.querySelectorAll<HTMLElement>('[data-fac]').forEach(el => el.style.display = !filter.value || el.dataset.fac === filter.value ? '' : 'none');
@@ -153,6 +175,7 @@ document.getElementById('export')!.onclick = async () => {
   (document.getElementById('export') as HTMLButtonElement).textContent = 'Copié !';
 };
 stats();
+listModelKeys().then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); }).catch(() => {});
 
 // ------------------------------------------------------------- boucle
 const q = new URLSearchParams(location.search);

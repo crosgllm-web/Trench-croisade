@@ -5,6 +5,7 @@ import type { GameState, MiniState } from '../game/state';
 import { TABLE_SIZE, profileOf, baseRadius, baseGap } from '../game/state';
 import { SCENARIOS } from '../data/rules';
 import { makeBase, proceduralFigure, loadCustomModel } from './figures';
+import { designKey } from './minis/designs';
 import { buildTerrain, outline } from './terrain3d';
 import { activationToken, TOKEN_RADIUS } from './tokens';
 import { diceThemeFor } from './dice3d';
@@ -215,7 +216,9 @@ export class Board {
       alive.add(m.uid);
       const p = profileOf(g, m);
       const color = g.sides[m.side].warband.color;
-      const modelKey = `${g.sides[m.side].warband.id}/${p.id}`;
+      // Modèle importé pour cette figurine, sinon pour son type d'unité (bibliothèque).
+      const own = `${g.sides[m.side].warband.id}/${p.id}`;
+      const modelKey = this.modelKeys.has(own) ? own : `unit:${designKey(p) ?? p.type}`;
       const sig = [p.base, p.baseW, p.look, color, this.modelKeys.has(modelKey) ? 'custom' : 'proc'].join('|');
       let v = this.views.get(m.uid);
       if (!v || v.key !== sig) {

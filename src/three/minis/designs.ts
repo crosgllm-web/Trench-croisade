@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { UnitProfile } from '../../data/types';
 import { FACTIONS, MERCS } from '../../data/catalogue';
 import { weaponKind, finish, type WeaponKind } from './kit';
+import { buildArtilleryWitch } from './heroes';
 import { buildHuman, type HumanSpec, type Palette } from './humanoid';
 import { buildBeast, buildLocust, buildShrine, buildAmalgam, buildDesecratedSaint, buildTumourLord, type BeastSpec } from './beasts';
 
@@ -41,6 +42,7 @@ type Design =
   | { kind: 'human'; spec: Omit<HumanSpec, 'weapons'> & { weapons?: WeaponKind[] } }
   | { kind: 'beast'; spec: BeastSpec; height?: number }
   | { kind: 'locust'; length: number }
+  | { kind: 'hero'; build: () => THREE.Group }
   | { kind: 'shrine' } | { kind: 'amalgam' } | { kind: 'saint' } | { kind: 'tumour' };
 
 const H = (spec: Omit<HumanSpec, 'weapons'> & { weapons?: WeaponKind[] }): Design => ({ kind: 'human', spec });
@@ -100,7 +102,7 @@ export const DESIGNS: Record<string, Design> = {
   'heretiques/soldat': H({ palette: PAL.heretic, torso: 'coat', coat: 0.26, head: 'heretic-helm', legs: 'puttees', extras: ['pouches', 'barbed', 'gorget'] }),
   'heretiques/miserable': H({ palette: { ...PAL.heretic, cloth: '#5a4a3e' }, torso: 'rags', coat: 0.18, head: 'wretch', legs: 'bare', flesh: 'pale', extras: ['shackles', 'barbed'], hunch: 0.3 }),
   'heretiques/oint': H({ size: 1.15, bulk: 1.35, palette: { ...PAL.heretic, metal: '#6e4a30', cloth2: '#1c1a18' }, torso: 'plate', head: 'heretic-helm', legs: 'armored', extras: ['pauldrons', 'spikes', 'long-cape', 'chains'], pose: 'hip' }),
-  'heretiques/sorciere': H({ palette: { ...PAL.heretic, cloth: '#3a1a1a' }, torso: 'robe', coat: 0.4, head: 'witch', legs: 'boots', extras: ['skulls', 'vials'], pose: 'cast' }),
+  'heretiques/sorciere': { kind: 'hero', build: buildArtilleryWitch },
   'heretiques/loup': { kind: 'beast', spec: { kind: 'wolf', length: 1.3, palette: { hide: '#3a3230', hide2: '#5a2a24', metal: '#7a3f22', accent: '#a0201a' }, armored: true } },
 
   // ---- Pilleurs hérétiques
@@ -222,6 +224,7 @@ export function buildDesign(d: Design, weapons: WeaponKind[], seed: string, key 
     case 'human': return buildHuman({ ...d.spec, weapons: d.spec.weapons ?? weapons, bayonet: d.spec.bayonet ?? fac === 'antioche' });
     case 'beast': return buildBeast({ ...d.spec, seed });
     case 'locust': return buildLocust(d.length, { shell: '#2a2b2e', flesh: '#6e2a2e', accent: '#ff6a1a' });
+    case 'hero': return d.build();
     case 'shrine': return buildShrine(fac === 'affliction' ? PAL.leper : PAL.pilgrim);
     case 'amalgam': return buildAmalgam(seed);
     case 'saint': return buildDesecratedSaint(PAL.court);

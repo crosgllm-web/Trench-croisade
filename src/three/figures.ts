@@ -182,7 +182,7 @@ function db(): Promise<IDBDatabase> {
     r.onerror = () => rej(r.error);
   });
 }
-export interface StoredModel { name: string; ext: string; data: ArrayBuffer }
+export interface StoredModel { name: string; ext: string; data: ArrayBuffer; /** Rotation autour de la verticale (radians), si le fichier regarde dans le mauvais sens. */ rotY?: number }
 export async function putModel(key: string, m: StoredModel) {
   const d = await db();
   await new Promise<void>((res, rej) => { const t = d.transaction('models', 'readwrite'); t.objectStore('models').put(m, key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
@@ -224,16 +224,20 @@ export async function loadCustomModel(key: string, p: UnitProfile, color: string
     }
     const wrap = new THREE.Group();
     wrap.add(obj);
+    wrap.rotation.y = m.rotY ?? 0;
     wrap.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(wrap);
     const size = box.getSize(new THREE.Vector3());
+    // Fichiers d'impression en millimètres (figurine de 20 à 150 mm) : échelle réelle.
+    // Sinon, on ajuste la hauteur à celle d'une figurine de ce socle.
     const target = 1.2 * scaleForBase(p.base);
-    const s = target / Math.max(size.y, 1e-6);
+    const s = size.y >= 20 && size.y <= 150 ? MM : target / Math.max(size.y, 1e-6);
     wrap.scale.setScalar(s);
     wrap.updateMatrixWorld(true);
     const b2 = new THREE.Box3().setFromObject(wrap);
     const c = b2.getCenter(new THREE.Vector3());
     wrap.position.set(-c.x, -b2.min.y, -c.z);
+    // Les fichiers d'impression ont souvent leur propre socle : il reste sous le nôtre, à peine visible.
     const outer = new THREE.Group(); outer.add(wrap);
     outer.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     return outer;
