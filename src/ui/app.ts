@@ -584,7 +584,7 @@ export class App {
     this.modal(`
       <h2>${ai ? 'L’IA ' + (w.kind === 'cac' ? 'attaque' : 'tire') + ' : ' : (w.kind === 'cac' ? 'Corps à corps : ' : 'Tir : ')}${esc(profileOf(g, att).name)} → ${esc(pt.name)}</h2>
       <p class="small">${esc(w.name)} · distance ${fmtIn(d)}${w.range ? ` · portée ${w.range}” (courte ≤ ${w.range / 2}”)` : ''} · armure de la cible −${pt.armour}</p>
-      ${ai ? '<p class="ai-note">Vérifie les modificateurs proposés par l’IA, corrige-les si besoin, puis lance.</p>' : ''}
+      ${ai ? '<p class="ai-note">Vérifie les modificateurs proposés par l’IA, corrige-les si besoin, puis lance. Si l’attaque n’est pas possible (pas de ligne de vue…), refuse-la : l’IA fera autre chose.</p>' : ''}
       ${warn.map(x => `<p class="warn">${esc(x)}</p>`).join('')}
       <form id="atk" class="atk">
         <label><input type="checkbox" name="cover" ${chk(cover)}> Cible à couvert (−1 DÉ)${s.cover ? ` <em class="small">: ${esc(TERRAIN[s.coverBy!.kind].label.toLowerCase())}, ${Math.round(s.seen * 100)} % visible</em>` : s.visible && s.seen < 1 ? ` <em class="small">(${Math.round(s.seen * 100)} % visible, pas de décor au contact)</em>` : ''}</label>
@@ -597,7 +597,7 @@ export class App {
         <label>MARQUEURS SANG de la cible dépensés (+1 DÉ BLESSURE chacun, max ${tgt.blood}) <input type="number" name="spendBlood" value="${blood}" min="0" max="${tgt.blood}"></label>
         <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${bless}" min="0" max="${tgt.blessing}"></label>
         <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? chk(!!ai?.massacre) : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
-        <div class="row"><button class="primary" type="submit">Lancer</button>${ai ? '' : '<button type="button" data-close>Annuler</button>'}</div>
+        <div class="row"><button class="primary" type="submit">Lancer</button>${ai ? `<button type="button" data-close title="L’IA renonce à cette attaque et choisit une autre action">${w.kind === 'cac' ? 'Attaque impossible' : 'Tir impossible'}</button>` : '<button type="button" data-close>Annuler</button>'}</div>
       </form>`, !!ai, !!ai);
     return new Promise(res => {
       let done = false;

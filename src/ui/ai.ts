@@ -171,6 +171,10 @@ export class AI {
     return (e.down ? 100 : 0) + e.blood * 10 + Math.max(0, ...p.weapons.map(wScore)) + (e.activated ? 0 : 0.5) + this.objectiveThreat(g, e);
   }
 
+  /** Tirs refusés par le joueur (« Tir impossible ») : tireur à cette position → cible à cette position. */
+  private vetoes = new Set<string>();
+  private vetoKey(m: MiniState, x: number, z: number, t: MiniState) { return `${m.uid}@${x.toFixed(1)},${z.toFixed(1)}>${t.uid}@${t.x.toFixed(1)},${t.z.toFixed(1)}`; }
+
   /** Meilleur tir possible depuis (x, z) : arme, cible, couvert, portée longue. */
   shotFrom(g: GameState, m: MiniState, x: number, z: number, a?: Activation | null, afterMove = false) {
     const p = profileOf(g, m);
@@ -185,6 +189,7 @@ export class AI {
       for (const t of enemiesOf(g, m)) {
         const d = gap(g, m, t, x, z);
         if (d > w.range) continue;
+        if (this.vetoes.has(this.vetoKey(m, x, z, t))) continue;
         const s = sight(g, virt, t);
         if (!s.visible) continue;
         const long = d > w.range / 2;
@@ -231,13 +236,14 @@ export class AI {
     if (prof === 'tir') {
       const s = this.shotFrom(g, m, m.x, m.z, g.activation);
       if (s) {
-        if (s.cover || hasKw(s.w, 'LOURD') || this.coveredAt(g, m, m.x, m.z)) { await this.shoot(uid, false); return; }
+        if (s.cover || hasKw(s.w, 'LOURD') || this.coveredAt(g, m, m.x, m.z)) { if (await this.shoot(uid, false) || !active()) return; }
         // Déplacement vers un couvert d'où elle garde une cible, puis Tir.
-        if (await this.moveToFiringSpot(uid, true)) { if (active()) await this.shoot(uid, true); return; }
-        await this.shoot(uid, false);
-        return;
+        else if (await this.moveToFiringSpot(uid, true)) { if (active()) await this.shoot(uid, true); return; }
+        else if (await this.shoot(uid, false) || !active()) return;
+        // Tir refusé par le joueur : elle se repositionne.
       }
       if (await this.moveToFiringSpot(uid, false)) { if (active()) await this.shoot(uid, true); return; }
+      if (!active()) return;
       await this.advance(uid, true);
       if (active()) await this.shoot(uid, true);
       return;
@@ -253,8 +259,10 @@ export class AI {
     }
     if (active() && this.shotFrom(store.g!, me(), me().x, me().z, store.g!.activation)) {
       const w = await this.shoot(uid, false);
-      if (active() && w && !hasKw(w, 'LOURD') && !hasKw(w, 'RECHARGEMENT')) await this.advance(uid, false);
-      return;
+      if (w) {
+        if (active() && !hasKw(w, 'LOURD') && !hasKw(w, 'RECHARGEMENT')) await this.advance(uid, false);
+        return;
+      }
     }
     if (active()) await this.advance(uid, true);
   }
@@ -284,15 +292,21 @@ export class AI {
     const g = store.g!; const m = alive(g, uid); if (!m || g.activation?.uid !== uid) return null;
     const a = g.activation;
     const moved = a.done.some(k => ['deplacement', 'course', 'charge', 'repli'].includes(k));
-    let s = this.shotFrom(g, m, m.x, m.z, a, afterMove || moved);
-    if (s && assaultOnly && !hasKw(s.w, 'ASSAUT')) s = null;
-    if (!s) return null;
-    await this.attack(uid, s.wi, s.t.uid, { longRange: s.long });
-    return s.w;
+    // Si le joueur refuse le tir (ligne de vue contestée), on essaie la cible suivante.
+    for (let tries = 0; tries < 4; tries++) {
+      const gg = store.g!, me = alive(gg, uid);
+      if (!me || gg.activation?.uid !== uid) return null;
+      let s = this.shotFrom(gg, me, me.x, me.z, gg.activation, afterMove || moved);
+      if (s && assaultOnly && !hasKw(s.w, 'ASSAUT')) s = null;
+      if (!s) return null;
+      if (await this.attack(uid, s.wi, s.t.uid, { longRange: s.long })) return s.w;
+    }
+    return null;
   }
 
-  private async attack(uid: string, wi: number, tuid: string, o: Partial<AttackOptions>) {
-    const g = store.g!; const att = alive(g, uid)!, tgt = alive(g, tuid); if (!tgt) return;
+  /** Attaque (le joueur valide les modificateurs). Renvoie false si le joueur l'a refusée. */
+  private async attack(uid: string, wi: number, tuid: string, o: Partial<AttackOptions>): Promise<boolean> {
+    const g = store.g!; const att = alive(g, uid)!, tgt = alive(g, tuid); if (!tgt) return false;
     const w = profileOf(g, att).weapons[wi];
     const s = sight(g, att, tgt);
     const opts: AttackOptions = {
@@ -308,7 +322,11 @@ export class AI {
     try {
       // Le joueur valide (ou corrige) les modificateurs proposés par l'IA avant le jet.
       const chosen = await this.app.attackForm(att, wi, tgt, store.g!.activation ?? null, opts);
-      if (!chosen) return;
+      if (!chosen) {
+        this.vetoes.add(this.vetoKey(att, att.x, att.z, tgt));
+        this.app.toast(`Attaque refusée : ${profileOf(g, att).name} choisit une autre action.`, true);
+        return false;
+      }
       const { r, title } = await this.app.executeAttack(uid, wi, tuid, chosen, true);
       // Fenêtre de résultat, à valider par le joueur.
       this.app.modal(`<h2>${esc(title)}</h2>${r.lines.map(l => `<p class="roll">${esc(l)}</p>`).join('')}
@@ -320,6 +338,7 @@ export class AI {
       this.app.board.clearAttack();
     }
     await this.pause(0.4);
+    return true;
   }
 
   /** Charge puis Combat. */

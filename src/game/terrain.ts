@@ -243,19 +243,23 @@ export interface Sight {
 }
 
 /**
- * Ligne de vue de `a` vers `b` : on trace des rayons des yeux du tireur (trois points, il peut se pencher)
- * vers neuf points de la cible (tête, corps, jambes, à gauche, au centre et à droite).
+ * Ligne de vue de `a` vers `b` : on trace des rayons depuis la tête du tireur
+ * vers neuf points du corps de la cible (tête, corps, jambes, à gauche, au centre et à droite).
  */
 export function sight(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z): Sight {
   const terrain = g.terrain ?? [];
-  const ha = height(g, a), hb = height(g, b), ra = radius(g, a), rb = radius(g, b);
+  const ha = height(g, a), hb = height(g, b), rb = radius(g, b);
   const dx = b.x - ax, dz = b.z - az, len = Math.hypot(dx, dz) || 1;
   const px = -dz / len, pz = dx / len; // perpendiculaire
   // Les figurines au fond d'une tranchée ou d'un cratère sont plus bas.
   const ga = groundHeight(terrain, ax, az), gb = groundHeight(terrain, b.x, b.z);
-  const eyes: P3[] = [-0.6, 0, 0.6].map(k => ({ x: ax + px * ra * k, y: ga + ha * 0.88, z: az + pz * ra * k }));
+  // Règles p. 30 : on regarde « de derrière l'attaquant », depuis sa tête, et l'on doit voir
+  // la tête, le corps, les bras ou les jambes de la cible (pas son socle) : le corps est
+  // plus étroit que le socle.
+  const eyes: P3[] = [{ x: ax, y: ga + ha * 0.9, z: az }];
+  const body = Math.min(rb * 0.5, 0.3);
   const pts: P3[] = [];
-  for (const hy of [0.2, 0.55, 0.9]) for (const k of [-0.7, 0, 0.7]) pts.push({ x: b.x + px * rb * k, y: gb + hb * hy, z: b.z + pz * rb * k });
+  for (const hy of [0.25, 0.55, 0.9]) for (const k of [-1, 0, 1]) pts.push({ x: b.x + px * body * k, y: gb + hb * hy, z: b.z + pz * body * k });
   const cand = terrain.filter(t => volumes(t).length);
   let seenCount = 0;
   const blockers = new Set<TerrainPiece>();
