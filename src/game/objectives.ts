@@ -172,3 +172,27 @@ export function objectiveValue(g: GameState, o: Objective, side: 0 | 1): number 
   if (rules === 'reliques' && !o.carrier && ((g.turn === 1 && /[12]$/.test(o.label)) || (g.turn === 2 && /[34]$/.test(o.label)))) v += 1;
   return v;
 }
+
+const escH = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** But du scénario (HTML) : ce qu'il faut faire, comment on marque, et l'état en cours si `g` est donné. */
+export function scenarioGoal(id: string, g?: GameState): string {
+  const sc = SCENARIOS.find(s => s.id === id); if (!sc) return '';
+  const how: Record<string, string> = {
+    s1: 'Prends et tiens les 4 objectifs : un objectif est à toi si tu as plus de figurines debout que l’adversaire à 3” ou moins. Fin de chaque tour : 2 PV par objectif contrôlé.',
+    s2: 'Chasse les ÉLITES adverses et tiens les objectifs. Fin de chaque tour : 1 PV par objectif à 1” d’une de tes figurines, +1 PV par objectif contrôlé (3”).',
+    s3: 'Saisis les reliquaires (ACTION à 1”, sur la carte de la figurine) et garde-les. Les reliquaires 1 et 2 disparaissent à la fin du tour 1, les 3 et 4 à la fin du tour 2. Fin des tours 1 à 3 : 1 PV par reliquaire porté (4 au plus) ; tour 4 : 2 PV.',
+    s11: 'Tiens les hauteurs. Fin de chaque tour : 2 PV par objectif contrôlé (3”). En fin de partie, +3 PV si tu contrôles ton objectif prioritaire secret (survole les PV pour le voir).',
+  };
+  const auto = how[id];
+  let state = '';
+  if (g && rulesOf(g)) {
+    const vp = g.vp ?? [0, 0];
+    const rows = liveObjectives(g).map(o => { const c = controller(g, o); return `<li>${escH(o.label)} : ${o.carrier ? 'porté par ' + escH(g.sides[c!].warband.name) : c == null ? 'personne' : escH(g.sides[c].warband.name)}</li>`; }).join('');
+    state = `<p><b>Score</b> : ${escH(g.sides[0].warband.name)} ${vp[0]} – ${vp[1]} ${escH(g.sides[1].warband.name)} · tour ${g.turn}${sc.turns ? ` sur ${sc.turns}` : ''}</p><ul class="small">${rows}</ul>`;
+  }
+  return `<div class="goal"><p><b>${sc.num !== '—' ? sc.num + ' · ' : ''}${escH(sc.name)}</b>${sc.turns ? ` · ${sc.turns} tours` : ''}${sc.page ? ` · p. ${sc.page}` : ''}</p>
+    <p>${escH(auto ?? sc.summary ?? '')}</p>
+    ${auto && sc.summary ? `<p class="small">Livre : ${escH(sc.summary)}</p>` : ''}
+    ${!auto && id !== 'libre' ? '<p class="small">Ce scénario n’a pas encore de décompte automatique : compte les PV à la main.</p>' : ''}
+    ${sc.automaTarget ? `<p class="small">L’automa vise : ${escH(sc.automaTarget)}</p>` : ''}${state}</div>`;
+}

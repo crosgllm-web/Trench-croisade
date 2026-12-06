@@ -12,7 +12,8 @@ import { type Activation, MOVE_LABEL, actionState, checkMoveEnd, moveOf, gap, ha
 import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
-import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary } from '../game/objectives';
+import { Builder, draftOf, deleteDraft, starterWarbands } from './builder';
+import { objectiveActions, applyObjectiveAction, carriedBy, scoreEndOfTurn, vpSummary, scenarioGoal } from '../game/objectives';
 import type { Warband } from '../data/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -701,11 +702,29 @@ export class App {
       <p>${over ? 'Tu peux continuer à jouer librement.' : `Tour ${turnNo + 1} : phase d’Initiative.`}</p><div class="row"><button class="primary" data-close>Continuer</button><button data-initiative>Lancer l’Initiative</button></div>`);
   }
 
+  /** Constructeur de bande (dans une grande fenêtre). */
+  openBuilder(warbandId: string | null) {
+    this.modal('<div id="bld"></div>');
+    $('#modal .dialog').classList.add('wide');
+    new Builder($('#bld'), warbandId ? draftOf(warbandId) ?? null : null, saved => {
+      if (saved) this.toast(`Bande « ${saved.name} » enregistrée : choisis-la dans Nouvelle partie.`, true);
+      this.showMenu();
+    });
+  }
+
+  /** But du scénario en cours, avec l'état des objectifs. */
+  showGoal() {
+    const g = store.g; if (!g) return;
+    this.modal(`<h2>But du scénario</h2>${scenarioGoal(g.scenarioId, g)}<div class="row"><button class="primary" data-close>OK</button></div>`);
+  }
+
   // --------------------------------------------------------------------- menus
   showMenu() {
     const saves = listSaves();
-    const bands = [...EXAMPLE_WARBANDS, ...customWarbands()];
+    const mineB = [...EXAMPLE_WARBANDS, ...customWarbands()], starters = starterWarbands();
+    const bands = [...mineB, ...starters];
     const opt = (w: Warband, sel: boolean) => `<option value="${esc(w.id)}" ${sel ? 'selected' : ''}>${esc(w.name)} — ${esc(w.faction)}</option>`;
+    const bandSel = (first: number) => `<optgroup label="Mes bandes">${mineB.map((w, i) => opt(w, i === first)).join('')}</optgroup><optgroup label="Bandes types (toutes les factions)">${starters.map(w => opt(w, false)).join('')}</optgroup>`;
     this.modal(`
       <h1 class="title">Trench Croisade</h1>
       <p class="small">Simulateur de table pour Trench Crusade. Tout est sauvegardé automatiquement dans ce navigateur.</p>
@@ -714,11 +733,12 @@ export class App {
         <section>
           <h3>Nouvelle partie</h3>
           <form id="newGame" class="atk">
-            <label>Ta bande <select name="a">${bands.map((w, i) => opt(w, i === 0)).join('')}</select></label>
-            <label>Bande adverse <select name="b">${bands.map((w, i) => opt(w, i === 1)).join('')}</select></label>
+            <label>Ta bande <select name="a">${bandSel(0)}</select></label>
+            <label>Bande adverse <select name="b">${bandSel(1)}</select></label>
             <label>Adversaire joué par <select name="control"><option value="adversaire">un autre joueur (même écran)</option><option value="automa">l’automa (Le Front sans joueur)</option></select></label>
             <label>Décors <select name="decors"><option value="nomansland">No Man’s Land (ruines, cratères, barbelés)</option><option value="tranchees">Lignes de tranchées</option><option value="vide">Table vide</option></select></label>
             <label>Scénario <select name="scenario">${SCENARIOS.map(s => `<option value="${s.id}">${s.num !== '—' ? s.num + ' · ' : ''}${esc(s.name)}${s.page ? ` (p. ${s.page})` : ''}</option>`).join('')}</select></label>
+            <div id="scGoal" class="goal">${scenarioGoal(SCENARIOS[0].id)}</div>
             <button class="primary" type="submit">Commencer</button>
           </form>
           <div class="row"><button id="testGame">Partie test : Équipe d’abordage contre l’automa (scénario I)</button></div>
@@ -728,7 +748,8 @@ export class App {
           ${saves.length ? `<ul class="saves">${saves.map(s => `<li><button data-load="${s.id}"><b>${esc(s.name)}</b><small>Tour ${s.turn} · ${new Date(s.updatedAt).toLocaleString('fr-FR')}</small></button><button class="sm ghost" data-export="${s.id}" title="Exporter">⇩</button><button class="sm ghost" data-del="${s.id}" title="Supprimer">✕</button></li>`).join('')}</ul>` : '<p class="small">Aucune partie.</p>'}
           <label class="filebtn">Importer une partie (.json)<input type="file" accept=".json" id="importGame" hidden></label>
           <h3>Bandes</h3>
-          <ul class="saves">${customWarbands().map(w => `<li><span><b>${esc(w.name)}</b><small>${esc(w.faction)} · ${w.units.length} figurines</small></span><button class="sm ghost" data-delband="${esc(w.id)}">✕</button></li>`).join('') || '<li class="small">Aucune bande importée : les deux bandes d’exemple sont disponibles.</li>'}</ul>
+          <div class="row"><button class="primary" data-build>Construire une bande</button></div>
+          <ul class="saves">${customWarbands().map(w => `<li><span><b>${esc(w.name)}</b><small>${esc(w.faction)} · ${w.units.length} figurines</small></span>${draftOf(w.id) ? `<button class="sm ghost" data-editband="${esc(w.id)}" title="Modifier dans le constructeur">✎</button>` : ''}<button class="sm ghost" data-delband="${esc(w.id)}">✕</button></li>`).join('') || '<li class="small">Aucune bande à toi : construis-en une, ou joue une bande type.</li>'}</ul>
           <label class="filebtn">Importer une bande (.json)<input type="file" accept=".json" id="importBand" hidden multiple></label>
           <p class="small">Format : voir docs/FORMAT-BANDES.md dans le dépôt.</p>
           <h3>Figurines 3D</h3>
@@ -746,6 +767,7 @@ export class App {
       if (a.id === b.id) g.sides[1].warband = { ...g.sides[1].warband, id: g.sides[1].warband.id + '-2', color: '#4a5b78' };
       this.board.viewFrom(0);
       this.open(g);
+      this.showGoal();
     });
     $('#testGame')?.addEventListener('click', () => {
       const [a, b] = TEST_WARBANDS;
@@ -765,6 +787,8 @@ export class App {
       catch (err) { alert('Import impossible : ' + (err as Error).message); }
       inp.value = '';
     });
+    const scSel = $<HTMLSelectElement>('#newGame [name=scenario]');
+    scSel.addEventListener('change', () => { $('#scGoal').innerHTML = scenarioGoal(scSel.value); });
     $('#importBand').addEventListener('change', async e => {
       const files = Array.from((e.target as HTMLInputElement).files ?? []);
       for (const file of files) {
@@ -902,7 +926,10 @@ export class App {
     if ((el = d('[data-load]'))) { const s = readSave(el.dataset.load!); if (s) this.open(s); return; }
     if ((el = d('[data-del]'))) { if (confirm('Supprimer cette partie ?')) { deleteSave(el.dataset.del!); this.showMenu(); } return; }
     if ((el = d('[data-export]'))) { const s = readSave(el.dataset.export!); if (s) this.exportGame(s); return; }
-    if ((el = d('[data-delband]'))) { if (confirm('Supprimer cette bande de la bibliothèque ?')) { deleteCustomWarband(el.dataset.delband!); this.showMenu(); } return; }
+    if ((el = d('[data-delband]'))) { if (confirm('Supprimer cette bande de la bibliothèque ?')) { const id = el.dataset.delband!; const dr = draftOf(id); if (dr) deleteDraft(dr.id); deleteCustomWarband(id); this.showMenu(); } return; }
+    if (d('[data-build]')) { this.openBuilder(null); return; }
+    if ((el = d('[data-editband]'))) { this.openBuilder(el.dataset.editband!); return; }
+    if (d('#btnGoal')) { this.showGoal(); return; }
     if (d('#btnMenu')) { this.showMenu(); return; }
     if (!g) return;
 
@@ -1078,6 +1105,7 @@ const LAYOUT = `
     <div class="turnbox">
       <span>Tour <b id="turn">1</b></span>
       <span id="vp" class="small vp"></span>
+      <button id="btnGoal" class="sm" title="Rappel du but du scénario">But</button>
       <select id="phase">${Object.entries(PHASES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       <span class="small">Initiative : <b id="initiative">—</b></span>
       <button id="btnInit" class="sm">Initiative</button>

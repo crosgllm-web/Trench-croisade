@@ -56,7 +56,11 @@ export interface CatFaction {
   differences?: string;
   regles?: CatRegle[];
   unites: Record<string, CatUnit>;
+  /** Armurerie : coûts, limites et restrictions de chaque pièce. */
+  armurerie?: CatArmory[];
 }
+
+export interface CatArmory { eq: string; cout: number; gloire: number; restr: string; limite: number | null; elite: boolean; reserve: string[] }
 
 interface Catalogue {
   eq: Record<string, CatEq>;
