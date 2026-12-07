@@ -11,6 +11,8 @@ interface RegFig {
   coutPaye?: number; gloirePaye?: number; statut?: string; notes?: string;
   /** Campagne : compétences, séquelles, promotion. */
   competences?: { nom: string; texte: string }[]; sequelles?: string[]; promu?: boolean; xp?: number; cicatrices?: number;
+  /** Modèle 3D choisi (fichier de la bibliothèque, '' = figurine générée). */
+  modele?: string;
 }
 interface RegBand { id?: string; nom: string; faction: string; budget?: number; figurines?: RegFig[]; notes?: string }
 export interface Registre { format: 'registre-trench-crusade'; version?: number; bandes: RegBand[] }
@@ -106,7 +108,7 @@ export function fromRegistre(reg: Registre): ImportReport {
         id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || !!f.promu || kw.includes('ÉLITE'),
         cost, costGlory: f.gloirePaye ?? u.gloire ?? 0, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
         armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, baseW: baseWidth(u.socle), keywords: kw.filter(k => k !== 'ÉLITE'),
-        weapons, equipment, abilities, look, model: f.merc ? `merc/${f.unite}` : `${fac.parent ?? b.faction}/${f.unite}`,
+        weapons, equipment, abilities, look, model: f.merc ? `merc/${f.unite}` : `${fac.parent ?? b.faction}/${f.unite}`, modelFile: f.modele,
       });
     });
     if (!units.length) continue;

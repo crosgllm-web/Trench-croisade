@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import type { GameState, MiniState, GroundType } from '../game/state';
 import { TABLE_SIZE, profileOf, baseRadius, baseGap } from '../game/state';
 import { SCENARIOS } from '../data/rules';
-import { makeBase, proceduralFigure, loadCustomModel } from './figures';
+import { makeBase, proceduralFigure, loadCustomModel, fileModelKey } from './figures';
 import { designKey } from './minis/designs';
 import { buildTerrain, outline } from './terrain3d';
 import { activationToken, TOKEN_RADIUS } from './tokens';
@@ -291,10 +291,14 @@ export class Board {
       alive.add(m.uid);
       const p = profileOf(g, m);
       const color = g.sides[m.side].warband.color;
-      // Modèle importé pour cette figurine, sinon pour son type d'unité (bibliothèque).
+      // Modèle importé pour cette figurine, sinon celui choisi dans le constructeur,
+      // sinon celui de son type d'unité (bibliothèque).
       const own = `${g.sides[m.side].warband.id}/${p.id}`;
-      const modelKey = this.modelKeys.has(own) ? own : `unit:${designKey(p) ?? p.type}`;
-      const sig = [p.base, p.baseW, p.look, color, this.modelKeys.has(modelKey) ? 'custom' : 'proc'].join('|');
+      const modelKey = this.modelKeys.has(own) ? own
+        : p.modelFile === '' ? ''
+        : p.modelFile ? fileModelKey(p.modelFile)
+        : `unit:${designKey(p) ?? p.type}`;
+      const sig = [p.base, p.baseW, p.look, color, this.hasModel(modelKey) ? modelKey : 'proc'].join('|');
       let v = this.views.get(m.uid);
       if (!v || v.key !== sig) {
         if (v) this.scene.remove(v.root);
@@ -311,6 +315,9 @@ export class Board {
     this.refreshSelectionFx();
   }
 
+  /** Un modèle 3D est-il disponible pour cette clé ? Les fichiers choisis dans le constructeur sont tentés au chargement. */
+  private hasModel(key: string) { return key.startsWith('file:') || this.modelKeys.has(key); }
+
   private buildMini(m: MiniState, sig: string, modelKey: string): MiniView {
     const g = this.g!;
     const p = profileOf(g, m);
@@ -324,7 +331,7 @@ export class Board {
     const proc = proceduralFigure(p, color);
     ownMaterials(proc);
     body.add(proc);
-    if (this.modelKeys.has(modelKey)) {
+    if (this.hasModel(modelKey)) {
       loadCustomModel(modelKey, p, color).then(obj => { if (obj) { ownMaterials(obj); body.remove(proc); body.add(obj); this.updateMini(this.views.get(m.uid)!, this.g!.minis.find(x => x.uid === m.uid) ?? m); } });
     }
     root.add(body);

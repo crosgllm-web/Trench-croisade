@@ -14,6 +14,9 @@ import { saveCustomWarband, uid, type GameState, type MiniState } from '../game/
 import type { Warband } from '../data/types';
 import { esc, unitCard } from './cards';
 import { LISTES, STYLE_LABEL, listesOf, type ListeType } from '../data/bandesTypes';
+import { libraryIndex, unitModels, libraryChoice, GENERATED, fileModelKey, type LibEntry } from '../three/figures';
+import { designKey } from '../three/minis/designs';
+import { showPreview } from '../three/preview';
 
 export interface Equip { eq: string; inclus?: boolean; cout?: number; gloire?: number; /** Campagne : pièce déjà possédée avant l'Intendance en cours. */ owned?: boolean }
 export interface DraftFig {
@@ -33,6 +36,8 @@ export interface DraftFig {
   absent?: boolean;
   /** Ajustements de caractéristiques (compétences, séquelles). */
   adj?: { mvt?: number; tir?: number; cac?: number; arm?: number };
+  /** Modèle 3D choisi : fichier de la bibliothèque, '' = figurine générée, absent = celui de l'unité (page des figurines). */
+  modele?: string;
 }
 export interface Draft { id: string; nom: string; faction: string; budget: number; figurines: DraftFig[]; notes?: string }
 
@@ -429,6 +434,8 @@ export class Builder {
   private showAll = false;
   private pcat = '';
   private startKey = '';
+  /** Bibliothèque de modèles 3D (index.json), pour le choix du modèle de chaque figurine. */
+  private lib: Record<string, LibEntry> = {};
   constructor(private host: HTMLElement, init: Draft | null, private onDone: (saved?: Warband) => void, private camp?: CampMode) {
     const fid = init?.faction ?? 'antioche';
     this.d = init ? structuredClone(init) : { id: uid(), nom: 'Nouvelle bande', faction: fid, budget: fac(fid).budget ?? 700, figurines: [] };
@@ -438,6 +445,7 @@ export class Builder {
       this.base = { ducats: t.ducats, gloire: t.gloire, figs: new Set(this.d.figurines.map(f => f.uid)) };
     }
     this.sel = this.d.figurines[0]?.uid ?? null;
+    libraryIndex().then(i => { this.lib = i; if (Object.keys(i).length && this.host.querySelector('.builder')) this.render(); });
     host.addEventListener('click', e => this.click(e));
     host.addEventListener('change', e => this.change(e));
     this.render();
@@ -467,6 +475,19 @@ export class Builder {
       ${real(e.mots) ? `<div class="mots">${esc(e.mots)}</div>` : ''}${e.regles ? `<div class="small">${esc(e.regles)}</div>` : ''}${restr ? `<div class="restr">⚑ ${esc(restr)}</div>` : ''}`;
   }
 
+  /** Liste déroulante du modèle 3D de la figurine (bibliothèque de la page des figurines). */
+  private modelPick(fig: DraftFig, i: number) {
+    const unit = fig.merc ? `merc/${fig.unite}` : `${fac(this.d.faction).parent ?? this.d.faction}/${fig.unite}`;
+    const list = unitModels(this.lib, unit);
+    if (!list.length) return '';
+    const name = (file: string) => list.find(m => m.file === file)?.label ?? file.split('/').pop()!;
+    const def = libraryChoice(unit);
+    const defName = def === GENERATED ? 'figurine générée' : name(def && list.some(m => m.file === def) ? def : list[0].file);
+    const cur = fig.modele ?? '__unit__';
+    const opt = (v: string, label: string) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
+    return `<div class="bmodelbox"><div class="bpreview"></div><label class="small bmodel">Modèle 3D <select data-fmodel="${i}">${opt('__unit__', `Celui de l’unité (${defName})`)}${opt('', 'Figurine générée')}${list.map(m => opt(m.file, name(m.file))).join('')}</select></label></div>`;
+  }
+
   /** Fiche de la figurine sélectionnée : carte, équipement détaillé, options, ajout de matériel. */
   private detail(fig: DraftFig, i: number, cost: { cost: number; glory: number }) {
     const d = this.d, u = unitOf(d.faction, fig); if (!u) return '';
@@ -478,6 +499,7 @@ export class Builder {
     return `<div class="bsel">
       <div class="bselhead"><h4>${esc(fig.nom)}</h4><span class="price">${money(cost.cost, cost.glory)}</span></div>
       <p class="small">${esc(u.nom)}${fig.merc ? ' · mercenaire' : ''}${u.page ? ` · p. ${u.page}` : ''}${u.equip_txt ? ` — <i>${esc(u.equip_txt)}</i>` : ''}</p>
+      ${this.modelPick(fig, i)}
       ${issues.length ? `<ul class="warns">${issues.map(w => `<li>✕ ${esc(w)}</li>`).join('')}</ul>` : ''}
       <h5>Équipement</h5>
       <table class="beq">${fig.equip.map((e, k) => { const dd = EQ[e.eq]; return `<tr>
@@ -564,6 +586,19 @@ export class Builder {
           <button data-bexport>Exporter (format Registre)</button><button class="ghost" data-bclose>Fermer</button></div>`}
       </footer></div>`;
     this.host.querySelectorAll<HTMLElement>('.bcols > section').forEach((el, k) => { el.scrollTop = scroll[k] ?? 0; });
+    this.mountPreview();
+  }
+
+  /** Aperçu 3D tournant du modèle choisi pour la figurine ouverte. */
+  private mountPreview() {
+    const slot = this.host.querySelector<HTMLElement>('.bpreview');
+    const fig = this.d.figurines.find(x => x.uid === this.sel);
+    if (!slot || !fig) return;
+    const band = toWarband(this.d).band;
+    const p = band?.units.find(u => u.id === fig.uid);
+    if (!band || !p) return;
+    const key = fig.modele === '' ? null : fig.modele ? fileModelKey(fig.modele) : `unit:${designKey(p) ?? p.type}`;
+    showPreview(slot, p, band.color, key);
   }
 
   private click(e: Event) {
@@ -637,6 +672,7 @@ export class Builder {
       if (d.figurines.length && !confirm('Changer de faction vide la bande. Continuer ?')) { this.render(); return; }
       d.faction = el.value; d.budget = fac(el.value).budget ?? d.budget; d.figurines = [];
     } else if (el.dataset.fname != null) d.figurines[+el.dataset.fname].nom = el.value;
+    else if (el.dataset.fmodel != null) { const f = d.figurines[+el.dataset.fmodel]; if (el.value === '__unit__') delete f.modele; else f.modele = el.value; }
     else if ('showall' in el.dataset) this.showAll = (el as HTMLInputElement).checked;
     else if (el.dataset.opt) {
       const [i, o] = el.dataset.opt.split(','); const f = d.figurines[+i];

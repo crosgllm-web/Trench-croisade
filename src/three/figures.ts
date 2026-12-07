@@ -206,7 +206,7 @@ export function invalidateModel(key: string) { cache.delete(key); }
 /** Charge un modèle importé, le met à l'échelle et le pose sur le socle. Renvoie un clone. */
 export async function loadCustomModel(key: string, p: UnitProfile, color: string): Promise<THREE.Object3D | null> {
   if (!cache.has(key)) cache.set(key, (async () => {
-    const m = await getModel(key);
+    const m = key.startsWith('file:') ? await libStored(key.slice(5)) : await getModel(key);
     if (!m) return null;
     let obj: THREE.Object3D;
     if (m.ext === 'stl') {
@@ -275,6 +275,23 @@ export function libraryIndex(): Promise<Record<string, LibEntry>> {
       return m ? JSON.parse(new TextDecoder().decode(m.data)) : {};
     })
     .catch(() => ({}));
+}
+
+/** Clé d'un modèle de la bibliothèque choisi figurine par figurine (constructeur de bande). */
+export const fileModelKey = (file: string) => 'file:' + file;
+
+/** Tous les modèles proposés pour une unité « faction/unité » : principal puis variantes. */
+export function unitModels(idx: Record<string, LibEntry>, unit: string): LibModel[] {
+  const e = idx[unit];
+  return e ? [e, ...(e.variants ?? [])] : [];
+}
+
+/** Un fichier de la bibliothèque prêt à charger, avec l'orientation et la teinte de son entrée. */
+async function libStored(file: string): Promise<StoredModel | undefined> {
+  const m = Object.values(await libraryIndex()).flatMap(e => [e, ...(e.variants ?? [])]).find(x => x.file === file);
+  const data = await libraryFile(file);
+  if (!data) return undefined;
+  return { name: 'lib:' + file, ext: file.split('.').pop()!.toLowerCase(), data, rotY: m?.rotY ?? 0, tint: m?.tint, label: m?.label };
 }
 
 /** Contenu d'un fichier de la bibliothèque : sur le serveur, sinon dans la copie importée. */

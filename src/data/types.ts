@@ -50,6 +50,8 @@ export interface UnitProfile {
   abilities?: Ability[];
   /** Clé de la fiche de design 3D : « faction/unité » (catalogue). */
   model?: string;
+  /** Modèle 3D choisi pour cette figurine dans le constructeur : fichier de la bibliothèque, ou '' pour la figurine générée. Absent : celui de l'unité. */
+  modelFile?: string;
   /** Silhouette par défaut si aucun modèle 3D n'est importé. */
   look?: 'soldat' | 'officier' | 'lourd' | 'bete' | 'pretre' | 'tireur';
 }
