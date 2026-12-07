@@ -41,6 +41,10 @@ export interface CatUnit {
   page?: number;
   /** Mercenaires : factions qui peuvent les recruter. */
   factions?: string[];
+  /** Catégories d'équipement interdites à cette unité. */
+  interdit?: string[];
+  /** Si présent : seules ces pièces lui sont permises. */
+  autorise?: string[];
 }
 
 export interface CatRegle { nom: string; texte: string }

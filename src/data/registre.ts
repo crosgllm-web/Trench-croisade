@@ -94,7 +94,8 @@ export function fromRegistre(reg: Registre): ImportReport {
         : BEAST.test(u.nom) ? 'bete'
         : /Aumônier|Infirmier|Choriste|Prêtre|Sœur|Moine|Diacre|Évêque|Sorcier/.test(u.nom) ? 'pretre'
         : kw.includes('FORT') || armour >= 2 ? 'lourd' : 'soldat';
-      const cost = (f.coutPaye ?? u.cout) + (f.equip ?? []).reduce((n, it) => n + (it.cout ?? 0), 0);
+      const cost = (f.coutPaye ?? u.cout) + (f.equip ?? []).reduce((n, it) => n + (it.inclus ? 0 : it.cout ?? 0), 0)
+        + (f.options ?? []).reduce((n, o) => n + (u.options?.find(x => x.id === o)?.cout ?? 0), 0);
       total += cost;
       units.push({
         id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || kw.includes('ÉLITE'),

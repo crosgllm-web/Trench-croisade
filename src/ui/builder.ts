@@ -8,11 +8,11 @@
 // mercenaires sont proposés.
 // ---------------------------------------------------------------------------
 
-import { FACTIONS, MERCS, EQ, MERC_RULES, type CatFaction, type CatUnit } from '../data/catalogue';
+import { FACTIONS, MERCS, EQ, MERC_RULES, type CatArmory, type CatFaction, type CatUnit } from '../data/catalogue';
 import { fromRegistre, type Registre } from '../data/registre';
-import { saveCustomWarband, uid } from '../game/state';
+import { saveCustomWarband, uid, type GameState, type MiniState } from '../game/state';
 import type { Warband } from '../data/types';
-import { esc } from './cards';
+import { esc, unitCard } from './cards';
 
 interface Equip { eq: string; inclus?: boolean; cout?: number; gloire?: number }
 export interface DraftFig { uid: string; unite: string; merc?: boolean; nom: string; options: string[]; equip: Equip[] }
@@ -41,20 +41,81 @@ export function mercsFor(fid: string): [string, CatUnit][] {
 }
 const armory = (fid: string) => fac(fid).armurerie ?? (fac(fid).parent ? fac(fac(fid).parent!).armurerie : []) ?? [];
 
-/** Pièces d'armurerie que cette figurine peut recevoir. */
-function allowedFor(fid: string, fig: DraftFig) {
-  const u = unitOf(fid, fig); if (!u) return [];
+const armLine = (fid: string, eq: string) => armory(fid).find(a => a.eq === eq);
+const tagsOf = (restr?: string) => (restr ?? '').split(/,\s*/).map(t => t.trim()).filter(Boolean);
+const hasTenon = (fid: string, eq: string) => /Tenon de baïonnette/i.test(armLine(fid, eq)?.restr ?? '') || /tenon de baïonnette/i.test(EQ[eq]?.regles ?? '');
+const comboOf = (fid: string, eq: string) => /Combo bouclier/i.test(armLine(fid, eq)?.restr ?? '') || /COMBO BOUCLIER/i.test(EQ[eq]?.mots ?? '');
+export const CAT_LABEL: Record<string, string> = { tir: 'Armes de tir', cac: 'Corps à corps', grenade: 'Grenades', armure: 'Armures', bouclier: 'Boucliers', materiel: 'Matériel', special: 'Spécial', pouvoir: 'Pouvoirs' };
+const CATS = ['tir', 'cac', 'grenade', 'armure', 'bouclier', 'materiel', 'special', 'pouvoir'];
+/** Restrictions « de groupe » : une seule pièce par figurine portant cette mention. */
+const EXCLUSIVE = /^(Coiffe|Sanctuaire de combat|Formule alchimique)$/i;
+
+/** Raisons qui empêchent cette figurine de recevoir cette pièce (sans regarder ses autres pièces). */
+function whyNot(fid: string, fig: DraftFig, a: CatArmory): string[] {
+  const u = unitOf(fid, fig), e = EQ[a.eq], why: string[] = [];
+  if (!u || !e) return ['absent du catalogue'];
   // « Seulement des pièces coûtant 10 ducats ou moins » (texte d'équipement de l'unité).
   const cap = u.equip_txt?.match(/co[uû]tant (\d+) ducats ou moins/i);
-  return armory(fid).filter(a => {
-    if (!EQ[a.eq]) return false;
-    if (cap && a.cout > +cap[1]) return false;
-    const res = a.reserve ?? [];
-    if (a.elite && res.length) return u.elite || res.includes(fig.unite);
-    if (a.elite) return u.elite;
-    if (res.length) return res.includes(fig.unite);
-    return true;
-  });
+  if (cap && a.cout > +cap[1]) why.push(`pièces de ${cap[1]} ducats au plus pour cette unité`);
+  const res = a.reserve ?? [];
+  const names = () => res.map(r => unitsOf(fid)[r]?.nom ?? r).join(', ');
+  if (a.elite && res.length) { if (!u.elite && !res.includes(fig.unite)) why.push(`réservé aux ÉLITES et à : ${names()}`); }
+  else if (a.elite) { if (!u.elite) why.push('réservé aux ÉLITES'); }
+  else if (res.length && !res.includes(fig.unite)) why.push(`réservé à : ${names()}`);
+  if (/armure mécanisée/i.test(a.restr) && !a.elite && !res.length && !fig.equip.some(x => /mécanisée/i.test(EQ[x.eq]?.nom ?? '')) && !/mécanisé/i.test(u.nom)) why.push('il faut une armure mécanisée');
+  if ((u.interdit ?? []).includes(e.cat)) why.push(`${(CAT_LABEL[e.cat] ?? e.cat).toLowerCase()} interdit(e)s pour cette unité`);
+  if ((u.autorise ?? []).length && !u.autorise!.includes(a.eq)) why.push('hors de sa liste autorisée');
+  return why;
+}
+
+/** Pièces d'armurerie que cette figurine peut recevoir. */
+function allowedFor(fid: string, fig: DraftFig) {
+  return armory(fid).filter(a => EQ[a.eq] && !whyNot(fid, fig, a).length);
+}
+
+/** Combinaisons interdites dans l'équipement d'une figurine (mains, armure, bouclier, baïonnette…). */
+export function loadoutIssues(fid: string, fig: DraftFig): string[] {
+  const out: string[] = [];
+  const items = fig.equip.filter(e => EQ[e.eq]).map(e => ({ e, d: EQ[e.eq]!, a: armLine(fid, e.eq) }));
+  const hands = (cat: string) => items.filter(x => x.d.cat === cat).reduce((n, x) => n + (x.d.mains || 1), 0);
+  if (hands('tir') > 2) out.push('trop d’armes de tir (2 mains au maximum)');
+  if (hands('cac') > 2) out.push('trop d’armes de corps à corps (2 mains au maximum)');
+  if (new Set(items.filter(x => x.d.cat === 'grenade').map(x => x.e.eq)).size > 1) out.push('un seul type de grenade');
+  if (items.filter(x => x.d.cat === 'armure').length > 1) out.push('une seule armure');
+  const shields = items.filter(x => x.d.cat === 'bouclier');
+  if (shields.length > 1) out.push('un seul bouclier');
+  if (shields.length) {
+    const shCombo = shields.some(x => comboOf(fid, x.e.eq));
+    for (const x of items) if ((x.d.cat === 'tir' || x.d.cat === 'cac') && x.d.mains === 2 && !(shCombo && comboOf(fid, x.e.eq)))
+      out.push(`${x.d.nom} : arme à 2 mains avec un bouclier (il faut « Combo bouclier » des deux côtés)`);
+  }
+  if (items.some(x => x.e.eq === 'baionnette') && !items.some(x => x.d.cat === 'tir' && hasTenon(fid, x.e.eq)))
+    out.push('Baïonnette : il faut une arme de tir à tenon de baïonnette (fusil à verrou, semi-automatique…)');
+  const mat = items.filter(x => x.d.cat === 'materiel' || x.d.cat === 'special').map(x => x.d.nom);
+  const dup = [...new Set(mat.filter((n, i) => mat.indexOf(n) !== i))];
+  if (dup.length) out.push('matériel en double : ' + dup.join(', '));
+  const groups = new Map<string, string[]>();
+  for (const x of items) for (const t of tagsOf(x.a?.restr)) if (EXCLUSIVE.test(t)) groups.set(t, [...(groups.get(t) ?? []), x.d.nom]);
+  for (const [t, n] of groups) if (n.length > 1) out.push(`une seule pièce « ${t} » (${n.join(', ')})`);
+  for (const x of items) {
+    if (/1 par figurine/i.test(x.a?.restr ?? '') && items.filter(y => y.e.eq === x.e.eq).length > 1 && !out.some(o => o.startsWith(x.d.nom + ' :'))) out.push(`${x.d.nom} : 1 par figurine`);
+    if (x.e.inclus || !x.a) continue;
+    const w = whyNot(fid, fig, x.a); if (w.length) out.push(`${x.d.nom} : ${w.join(', ')}`);
+  }
+  return out;
+}
+
+/** Nombre d'exemplaires achetés d'une pièce dans toute la bande. */
+const bandCount = (d: Draft, eq: string) => d.figurines.reduce((k, f) => k + f.equip.filter(e => e.eq === eq && !e.inclus).length, 0);
+
+/** Ce qui empêche d'ajouter cette pièce maintenant (règles, limites, combinaisons avec le reste). */
+export function blockers(d: Draft, fig: DraftFig, a: CatArmory): string[] {
+  const why = whyNot(d.faction, fig, a);
+  if (a.limite != null && bandCount(d, a.eq) >= a.limite) why.push(`limite de la bande atteinte (${a.limite})`);
+  const before = new Set(loadoutIssues(d.faction, fig));
+  const after = loadoutIssues(d.faction, { ...fig, equip: [...fig.equip, { eq: a.eq, cout: a.cout, gloire: a.gloire }] });
+  for (const w of after) if (!before.has(w) && !why.some(x => w.endsWith(x))) why.push(w.replace(EQ[a.eq]!.nom + ' : ', ''));
+  return why;
 }
 
 export interface Totals { ducats: number; gloire: number; figs: { cost: number; glory: number }[]; warnings: string[] }
@@ -85,9 +146,12 @@ export function totals(d: Draft): Totals {
     const n = d.figurines.reduce((k, f) => k + f.equip.filter(e => e.eq === a.eq && !e.inclus).length, 0);
     if (n > a.limite) warnings.push(`${EQ[a.eq]?.nom ?? a.eq} : limite ${a.limite} (${n}).`);
   }
-  for (const f of d.figurines) {
-    const hands = f.equip.map(e => EQ[e.eq]).filter(e => e && (e.cat === 'tir' || e.cat === 'cac')).reduce((n, e) => n + (e!.mains ?? 1), 0);
-    if (hands > 4) warnings.push(`${f.nom} : beaucoup d’armes (${hands} mains au total), vérifie les combinaisons.`);
+  for (const f of d.figurines) for (const w of loadoutIssues(d.faction, f)) warnings.push(`${f.nom} — ${w}`);
+  // Options limitées (ex. « 0-1 par bande »).
+  for (const [id, u] of [...Object.entries(unitsOf(d.faction)), ...mercsFor(d.faction)]) for (const o of u.options ?? []) {
+    if (o.max == null) continue;
+    const n = d.figurines.filter(f => f.unite === id && f.options.includes(o.id)).length;
+    if (n > o.max) warnings.push(`${u.nom} — option « ${o.nom} » : ${o.max} au maximum (${n}).`);
   }
   if (!d.figurines.length) warnings.push('Aucune figurine.');
   return { ducats, gloire, figs, warnings };
@@ -160,11 +224,18 @@ export function toWarband(d: Draft): { band?: Warband; warnings: string[] } {
 }
 
 // ------------------------------------------------------------------- UI
+const money = (c?: number, g?: number) => [c ? `${c} d.` : '', g ? `${g} ☼` : ''].filter(Boolean).join(' ') || 'gratuit';
+
 export class Builder {
   d: Draft;
+  /** Figurine dont la fiche est ouverte (uid). */
+  private sel: string | null = null;
+  private showAll = false;
+  private pcat = '';
   constructor(private host: HTMLElement, init: Draft | null, private onDone: (saved?: Warband) => void) {
     const fid = init?.faction ?? 'antioche';
     this.d = init ? structuredClone(init) : { id: uid(), nom: 'Nouvelle bande', faction: fid, budget: fac(fid).budget ?? 700, figurines: [] };
+    this.sel = this.d.figurines[0]?.uid ?? null;
     host.addEventListener('click', e => this.click(e));
     host.addEventListener('change', e => this.change(e));
     this.render();
@@ -176,31 +247,83 @@ export class Builder {
       .map(([vid, v]) => `<option value="${vid}" ${vid === this.d.faction ? 'selected' : ''}>${esc(v.nom)}${v.parent ? ' (variante)' : ''}</option>`).join('')}</optgroup>`).join('');
   }
 
+  /** Carte de jeu de la figurine, telle qu'elle sera sur la table. */
+  private gameCard(fig: DraftFig) {
+    const { band } = toWarband({ ...this.d, figurines: [fig] });
+    const p = band?.units[0]; if (!band || !p) return '<p class="small">Carte indisponible.</p>';
+    const g = { sides: [{ warband: band }, { warband: band }] } as unknown as GameState;
+    const m = { uid: fig.uid, side: 0, profileId: p.id, used: [], blood: 0, blessing: 0, activated: false, down: false, ooa: false } as unknown as MiniState;
+    return unitCard(g, m, false);
+  }
+
+  /** Ligne détaillée d'une pièce (nom, portée, mains, mots-clés, règles, restrictions). */
+  private eqDetail(eq: string, restr?: string) {
+    const e = EQ[eq]; if (!e) return `<b>${esc(eq)}</b>`;
+    const real = (v?: string) => v && !/^[–—-]$/.test(v.trim()) ? v : '';
+    const bits = [real(e.portee) ? esc(e.portee) : '', e.cat === 'tir' || e.cat === 'cac' ? `${e.mains || 1} main${(e.mains || 1) > 1 ? 's' : ''}` : '', e.arm ? `Armure −${Math.abs(e.arm)}` : ''].filter(Boolean).join(' · ');
+    return `<b>${esc(e.nom)}</b>${bits ? ` <span class="small">${bits}</span>` : ''}
+      ${real(e.mots) ? `<div class="mots">${esc(e.mots)}</div>` : ''}${e.regles ? `<div class="small">${esc(e.regles)}</div>` : ''}${restr ? `<div class="restr">⚑ ${esc(restr)}</div>` : ''}`;
+  }
+
+  /** Fiche de la figurine sélectionnée : carte, équipement détaillé, options, ajout de matériel. */
+  private detail(fig: DraftFig, i: number, cost: { cost: number; glory: number }) {
+    const d = this.d, u = unitOf(d.faction, fig); if (!u) return '';
+    const issues = loadoutIssues(d.faction, fig);
+    const lines = armory(d.faction).filter(a => EQ[a.eq]).map(a => ({ a, why: blockers(d, fig, a) }));
+    const shown = lines.filter(x => (this.showAll || !x.why.length) && (!this.pcat || EQ[x.a.eq]!.cat === this.pcat));
+    const cats = CATS.filter(c => lines.some(x => EQ[x.a.eq]!.cat === c));
+    const optCount = (o: string) => d.figurines.filter(f => f.unite === fig.unite && f.options.includes(o)).length;
+    return `<div class="bsel">
+      <div class="bselhead"><h4>${esc(fig.nom)}</h4><span class="price">${money(cost.cost, cost.glory)}</span></div>
+      <p class="small">${esc(u.nom)}${fig.merc ? ' · mercenaire' : ''}${u.page ? ` · p. ${u.page}` : ''}${u.equip_txt ? ` — <i>${esc(u.equip_txt)}</i>` : ''}</p>
+      ${issues.length ? `<ul class="warns">${issues.map(w => `<li>✕ ${esc(w)}</li>`).join('')}</ul>` : ''}
+      <h5>Équipement</h5>
+      <table class="beq">${fig.equip.map((e, k) => { const dd = EQ[e.eq]; return `<tr>
+        <td class="cat">${esc(CAT_LABEL[dd?.cat ?? ''] ?? '')}</td>
+        <td>${this.eqDetail(e.eq, armLine(d.faction, e.eq)?.restr)}</td>
+        <td class="price">${e.inclus ? '<small>inclus</small>' : money(e.cout, e.gloire)}</td>
+        <td>${e.inclus ? '' : `<button class="sm ghost" data-deleq="${i},${k}" title="Retirer">✕</button>`}</td></tr>`; }).join('') || '<tr><td class="small">Rien pour l’instant.</td></tr>'}</table>
+      ${u.options?.length ? `<h5>Options</h5><div class="opts">${u.options.map(o => { const on = fig.options.includes(o.id), full = !on && o.max != null && optCount(o.id) >= o.max;
+        return `<label class="${full ? 'off' : ''}"><input type="checkbox" data-opt="${i},${o.id}" ${on ? 'checked' : ''} ${full ? 'disabled' : ''}> <b>${esc(o.nom)}</b>${o.cout ? ` (+${o.cout} d.)` : ''}${o.max != null ? ` <small>· ${optCount(o.id)}/${o.max} dans la bande</small>` : ''}<div class="small">${esc(o.texte)}</div></label>`; }).join('')}</div>` : ''}
+      <h5>Ajouter du matériel</h5>
+      <div class="pfilter"><button class="sm ${this.pcat ? '' : 'on'}" data-pcat="">Tout</button>${cats.map(c => `<button class="sm ${this.pcat === c ? 'on' : ''}" data-pcat="${c}">${CAT_LABEL[c]}</button>`).join('')}
+        <label class="small"><input type="checkbox" data-showall ${this.showAll ? 'checked' : ''}> Montrer aussi ce qu’elle ne peut pas prendre</label></div>
+      <table class="beq pick">${(this.pcat ? [this.pcat] : cats).map(c => { const rows = shown.filter(x => EQ[x.a.eq]!.cat === c); if (!rows.length) return '';
+        return `<tr class="grp"><th colspan="3">${CAT_LABEL[c]}</th></tr>${rows.map(({ a, why }) => `<tr class="${why.length ? 'no' : ''}">
+          <td>${this.eqDetail(a.eq, a.restr)}${why.length ? `<div class="why">${why.map(w => `✕ ${esc(w)}`).join('<br>')}</div>` : ''}</td>
+          <td class="price">${money(a.cout, a.gloire)}${a.limite != null ? `<small>${bandCount(d, a.eq)}/${a.limite} bande</small>` : ''}</td>
+          <td>${why.length ? '' : `<button class="sm primary" data-take="${a.eq}">Prendre</button>`}</td></tr>`).join('')}`; }).join('') || '<tr><td class="small">Rien de disponible ici.</td></tr>'}</table>
+      <h5>Carte en jeu</h5>
+      ${this.gameCard(fig)}
+    </div>`;
+  }
+
   render() {
+    // Garde la position de défilement des colonnes.
+    const scroll = [...this.host.querySelectorAll<HTMLElement>('.bcols > section')].map(el => el.scrollTop);
     const d = this.d, f = fac(d.faction), t = totals(d);
+    if (!d.figurines.some(x => x.uid === this.sel)) this.sel = d.figurines[0]?.uid ?? null;
     const units = Object.entries(unitsOf(d.faction));
     const count = (id: string, merc = false) => d.figurines.filter(x => x.unite === id && !!x.merc === merc).length;
     const unitRow = (id: string, u: CatUnit, merc = false) => {
       const n = count(id, merc), full = u.max != null && n >= u.max;
       return `<li class="${full ? 'full' : ''}"><div><b>${esc(u.nom)}</b>${u.elite ? ' <em>ÉLITE</em>' : ''}<small>${u.mvt.split('/')[0]} · Tir ${esc(u.tir)} · CàC ${esc(u.cac)} · Arm. ${esc(u.armure)} · ${esc(u.socle)}</small>
-        <small class="mots">${esc(u.mots.filter(k => k !== 'ÉLITE').join(', '))}</small></div>
+        <small class="mots">${esc(u.mots.filter(k => k !== 'ÉLITE').join(', '))}</small>
+        <details><summary class="small">Détail</summary>${u.equip_txt ? `<p class="small"><i>${esc(u.equip_txt)}</i></p>` : ''}${(u.base ?? []).length ? `<p class="small">De base : ${u.base!.map(b => esc(EQ[b.eq]?.nom ?? b.eq)).join(', ')}</p>` : ''}
+          ${u.capacites.map(c => `<p class="small"><b>${esc(c.nom)}</b>${c.action ? ' (ACTION)' : ''} : ${esc(c.texte)}</p>`).join('')}</details></div>
         <span class="price">${u.cout ? `${u.cout} d.` : ''}${u.gloire ? ` ${u.gloire} ☼` : ''}<small>${n}${u.max != null ? '/' + u.max : ''}${u.min ? ` · min ${u.min}` : ''}</small></span>
         <button class="sm" data-addunit="${id}" data-merc="${merc ? 1 : ''}" ${full ? 'disabled' : ''}>+</button></li>`;
     };
     const figCard = (fig: DraftFig, i: number) => {
       const u = unitOf(d.faction, fig); if (!u) return '';
-      const allowed = allowedFor(d.faction, fig);
-      return `<article class="bfig">
-        <header><input value="${esc(fig.nom)}" data-fname="${i}"><span class="price">${t.figs[i].cost} d.${t.figs[i].glory ? ` · ${t.figs[i].glory} ☼` : ''}</span><button class="sm ghost" data-dupe="${i}" title="Dupliquer">⧉</button><button class="sm ghost" data-delfig="${i}" title="Retirer">✕</button></header>
-        <small>${esc(u.nom)}${fig.merc ? ' · mercenaire' : ''}${u.equip_txt ? ` — ${esc(u.equip_txt)}` : ''}</small>
-        <div class="chips">${fig.equip.map((e, k) => `<span class="chip ${e.inclus ? 'inc' : ''}" title="${esc(EQ[e.eq]?.mots ?? '')}${EQ[e.eq]?.regles ? ' — ' + esc(EQ[e.eq]!.regles) : ''}">${esc(EQ[e.eq]?.nom ?? e.eq)}${e.inclus ? '' : ` <b>${e.cout ?? 0}${e.gloire ? ` +${e.gloire}☼` : ''}</b>`}${e.inclus ? '' : `<button data-deleq="${i},${k}">✕</button>`}</span>`).join('')}</div>
-        ${allowed.length ? `<select data-addeq="${i}"><option value="">+ Équipement…</option>${['tir', 'cac', 'grenade', 'armure', 'bouclier', 'materiel', 'special'].map(cat => {
-          const list = allowed.filter(a => EQ[a.eq].cat === cat); if (!list.length) return '';
-          return `<optgroup label="${{ tir: 'Armes de tir', cac: 'Corps à corps', grenade: 'Grenades', armure: 'Armures', bouclier: 'Boucliers', materiel: 'Matériel', special: 'Spécial' }[cat]}">${list.map(a => `<option value="${a.eq}">${esc(EQ[a.eq].nom)} — ${a.cout ? a.cout + ' d.' : ''}${a.gloire ? ` ${a.gloire}☼` : ''}${a.restr ? ` (${esc(a.restr)})` : ''}</option>`).join('')}</optgroup>`;
-        }).join('')}</select>` : ''}
-        ${u.options?.length ? `<div class="opts">${u.options.map(o => `<label title="${esc(o.texte)}"><input type="checkbox" data-opt="${i},${o.id}" ${fig.options.includes(o.id) ? 'checked' : ''}> ${esc(o.nom)}${o.cout ? ` (+${o.cout} d.)` : ''}</label>`).join('')}</div>` : ''}
+      const bad = loadoutIssues(d.faction, fig).length;
+      return `<article class="bfig ${fig.uid === this.sel ? 'sel' : ''} ${bad ? 'bad' : ''}" data-selfig="${fig.uid}">
+        <header><input value="${esc(fig.nom)}" data-fname="${i}"><span class="price">${money(t.figs[i].cost, t.figs[i].glory)}</span><button class="sm ghost" data-dupe="${i}" title="Dupliquer">⧉</button><button class="sm ghost" data-delfig="${i}" title="Retirer">✕</button></header>
+        <small>${esc(u.nom)}${fig.merc ? ' · mercenaire' : ''}${bad ? ` · <span class="bad">⚠ ${bad} problème${bad > 1 ? 's' : ''}</span>` : ''}</small>
+        <div class="chips">${fig.equip.map(e => `<span class="chip ${e.inclus ? 'inc' : ''}">${esc(EQ[e.eq]?.nom ?? e.eq)}</span>`).join('')}${fig.options.map(o => `<span class="chip opt">${esc(u.options?.find(x => x.id === o)?.nom ?? o)}</span>`).join('')}</div>
       </article>`;
     };
+    const si = d.figurines.findIndex(x => x.uid === this.sel);
     this.host.innerHTML = `<div class="builder">
       <h2>Constructeur de bande</h2>
       <div class="bhead">
@@ -216,26 +339,40 @@ export class Builder {
           ${MERC_RULES.length ? `<details class="small"><summary>Règles des mercenaires</summary>${MERC_RULES.map(r => `<p><b>${esc(r.nom)}</b> : ${esc(r.texte)}</p>`).join('')}</details>` : ''}</section>
         <section class="bband"><h4>Ta bande · ${d.figurines.length} figurine${d.figurines.length > 1 ? 's' : ''}</h4>
           ${d.figurines.map(figCard).join('') || '<p class="small">Ajoute des unités avec « + », ou pars d’une bande type.</p>'}</section>
+        <section class="bdetail">${si >= 0 ? this.detail(d.figurines[si], si, t.figs[si]) : '<p class="small">Choisis une figurine de ta bande pour voir sa fiche et l’équiper.</p>'}</section>
       </div>
       <footer class="bfoot">
         <div class="tot ${t.ducats > d.budget ? 'bad' : ''}"><b>${t.ducats}</b> / ${d.budget} ducats${t.gloire ? ` · ${t.gloire} ☼ gloire` : ''}</div>
-        ${t.warnings.length ? `<ul class="warns">${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p class="ok small">Bande valide.</p>'}
+        ${t.warnings.length ? `<details class="warns" ${t.warnings.length <= 3 ? 'open' : ''}><summary>${t.warnings.length} point${t.warnings.length > 1 ? 's' : ''} à corriger</summary><ul>${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : '<p class="ok small">Bande valide.</p>'}
         <div class="row"><button class="primary" data-bsave>Enregistrer la bande</button><button data-bstarter>Remplir avec une bande type</button>
           <button data-bexport>Exporter (format Registre)</button><button class="ghost" data-bclose>Fermer</button></div>
       </footer></div>`;
+    this.host.querySelectorAll<HTMLElement>('.bcols > section').forEach((el, k) => { el.scrollTop = scroll[k] ?? 0; });
   }
 
   private click(e: Event) {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!el) return;
+    const target = e.target as HTMLElement;
+    const el = target.closest<HTMLElement>('button');
     const d = this.d;
+    if (!el) {
+      // Clic sur une carte de la bande : ouvre sa fiche.
+      const card = target.closest<HTMLElement>('[data-selfig]');
+      if (card && !target.closest('input') && card.dataset.selfig !== this.sel) { this.sel = card.dataset.selfig!; this.render(); }
+      return;
+    }
     if (el.dataset.addunit) {
       const merc = !!el.dataset.merc, id = el.dataset.addunit;
       const f = newFig(d.faction, id, merc);
       const n = d.figurines.filter(x => x.unite === id).length; if (n) f.nom = `${f.nom} ${n + 1}`;
-      d.figurines.push(f);
+      d.figurines.push(f); this.sel = f.uid;
     } else if (el.dataset.delfig) d.figurines.splice(+el.dataset.delfig, 1);
-    else if (el.dataset.dupe) { const f = structuredClone(d.figurines[+el.dataset.dupe]); f.uid = uid(); f.nom += ' bis'; d.figurines.splice(+el.dataset.dupe + 1, 0, f); }
+    else if (el.dataset.dupe) { const f = structuredClone(d.figurines[+el.dataset.dupe]); f.uid = uid(); f.nom += ' bis'; d.figurines.splice(+el.dataset.dupe + 1, 0, f); this.sel = f.uid; }
     else if (el.dataset.deleq) { const [i, k] = el.dataset.deleq.split(',').map(Number); d.figurines[i].equip.splice(k, 1); }
+    else if (el.dataset.take) {
+      const fig = d.figurines.find(x => x.uid === this.sel), a = armLine(d.faction, el.dataset.take);
+      if (!fig || !a || blockers(d, fig, a).length) return;
+      fig.equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire });
+    } else if (el.dataset.pcat != null) this.pcat = el.dataset.pcat;
     else if ('bstarter' in el.dataset) { if (d.figurines.length && !confirm('Remplacer la bande par une bande type ?')) return; const s = starterDraft(d.faction, d.budget); d.figurines = s.figurines; }
     else if ('bexport' in el.dataset) {
       const blob = new Blob([JSON.stringify({ format: 'registre-trench-crusade', version: 1, bandes: [d] }, null, 2)], { type: 'application/json' });
@@ -244,6 +381,8 @@ export class Builder {
     } else if ('bsave' in el.dataset) {
       const { band, warnings } = toWarband(d);
       if (!band) { alert('Enregistrement impossible : ' + warnings.join(' ')); return; }
+      const t = totals(d);
+      if (t.warnings.length && !confirm(`La bande n’est pas encore valide :\n- ${t.warnings.slice(0, 8).join('\n- ')}\n\nL’enregistrer quand même ?`)) return;
       saveDraft(d); saveCustomWarband(band);
       this.onDone(band);
       return;
@@ -260,10 +399,8 @@ export class Builder {
       if (d.figurines.length && !confirm('Changer de faction vide la bande. Continuer ?')) { this.render(); return; }
       d.faction = el.value; d.budget = fac(el.value).budget ?? d.budget; d.figurines = [];
     } else if (el.dataset.fname != null) d.figurines[+el.dataset.fname].nom = el.value;
-    else if (el.dataset.addeq != null && el.value) {
-      const a = armory(d.faction).find(x => x.eq === el.value)!;
-      d.figurines[+el.dataset.addeq].equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire });
-    } else if (el.dataset.opt) {
+    else if ('showall' in el.dataset) this.showAll = (el as HTMLInputElement).checked;
+    else if (el.dataset.opt) {
       const [i, o] = el.dataset.opt.split(','); const f = d.figurines[+i];
       f.options = (el as HTMLInputElement).checked ? [...f.options, o] : f.options.filter(x => x !== o);
     } else return;
