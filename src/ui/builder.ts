@@ -64,13 +64,8 @@ function whyNot(fid: string, fig: DraftFig, a: CatArmory): string[] {
   else if (res.length && !res.includes(fig.unite)) why.push(`réservé à : ${names()}`);
   if (/armure mécanisée/i.test(a.restr) && !a.elite && !res.length && !fig.equip.some(x => /mécanisée/i.test(EQ[x.eq]?.nom ?? '')) && !/mécanisé/i.test(u.nom)) why.push('il faut une armure mécanisée');
   if ((u.interdit ?? []).includes(e.cat)) why.push(`${(CAT_LABEL[e.cat] ?? e.cat).toLowerCase()} interdit(e)s pour cette unité`);
-  if ((u.autorise ?? []).length && !u.autorise!.includes(a.eq)) why.push('hors de sa liste autorisée');
+  if (u.autorise && !u.autorise.includes(a.eq)) why.push(u.autorise.length ? 'hors de sa liste autorisée' : 'aucun équipement pour cette unité');
   return why;
-}
-
-/** Pièces d'armurerie que cette figurine peut recevoir. */
-function allowedFor(fid: string, fig: DraftFig) {
-  return armory(fid).filter(a => EQ[a.eq] && !whyNot(fid, fig, a).length);
 }
 
 /** Combinaisons interdites dans l'équipement d'une figurine (mains, armure, bouclier, baïonnette…). */
@@ -167,44 +162,98 @@ function newFig(fid: string, unite: string, merc = false, nameHint?: string): Dr
   return { uid: uid(), unite, merc, nom: nameHint ?? u.nom, options: [], equip };
 }
 
-/** Bande type prête à jouer pour une faction : chef, minimums, puis des troupes armées jusqu'au budget. */
+// ------------------------------------------------------------ bandes types
+const statOf = (s: string) => { const m = s.replace('−', '-').match(/([+-]?\d+)/); return m ? +m[1] : 0; };
+const rangeOf = (eq: string) => { const m = EQ[eq]?.portee?.match(/(\d+)/); return m ? +m[1] : 0; };
+const isRifle = (eq: string) => /fusil|arquebuse|djézaïl|carabine|mousquet/i.test(EQ[eq]?.nom ?? '');
+
+/** Équipe une figurine selon son rôle, dans la limite de `cap` ducats, sans enfreindre les règles. */
+function kitOut(d: Draft, fig: DraftFig, role: 'tir' | 'cac', cap: number) {
+  const fid = d.faction;
+  const spent = () => fig.equip.reduce((n, e) => n + (e.inclus ? 0 : e.cout ?? 0), 0);
+  const free = () => cap - spent();
+  const ok = (a: CatArmory) => !(a.gloire ?? 0) && a.cout <= free() && !blockers(d, fig, a).length;
+  const take = (a?: CatArmory) => { if (a && ok(a)) { fig.equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire }); return true; } return false; };
+  const lines = armory(fid).filter(a => EQ[a.eq]);
+  const has = (cat: string) => fig.equip.some(e => EQ[e.eq]?.cat === cat);
+  const best = (list: CatArmory[], score: (a: CatArmory) => number) => list.filter(ok).sort((x, y) => score(y) - score(x))[0];
+  const sniper = /sniper|tireur/i.test(unitOf(fid, fig)?.nom ?? '');
+  // 1. L'armure d'abord pour les ÉLITES (elles vivent longtemps), sinon après l'arme.
+  const armour = () => { if (!has('armure')) take(best(lines.filter(a => EQ[a.eq].cat === 'armure'), a => Math.min(a.cout, free() - (role === 'tir' ? 10 : 4)))); };
+  if (unitOf(fid, fig)?.elite && free() >= 60) armour();
+  if (role === 'tir' && !has('tir')) {
+    const guns = lines.filter(a => EQ[a.eq].cat === 'tir' && EQ[a.eq].mains === 2 && rangeOf(a.eq) >= 18);
+    const pick = sniper ? best(guns, a => (/sniper/i.test(a.eq) ? 100 : 0) + a.cout)
+      : best(guns.filter(a => a.cout <= Math.max(15, free() * 0.5)), a => (isRifle(a.eq) ? 50 : 0) + a.cout) ?? best(guns, a => -a.cout);
+    take(pick) || take(best(lines.filter(a => EQ[a.eq].cat === 'tir'), a => -a.cout));
+    // Baïonnette si l'arme a un tenon, sinon une petite arme de corps à corps.
+    if (!has('cac')) take(lines.find(a => a.eq === 'baionnette')) || take(best(lines.filter(a => EQ[a.eq].cat === 'cac' && EQ[a.eq].mains === 1), a => -a.cout));
+  } else if (role === 'cac' && !has('cac')) {
+    const melee = lines.filter(a => EQ[a.eq].cat === 'cac' && a.eq !== 'baionnette');
+    const two = best(melee.filter(a => EQ[a.eq].mains === 2 && a.cout <= free() * 0.6), a => a.cout + (/LOURD/.test(EQ[a.eq].mots) ? -3 : 0));
+    if (fig.uid.charCodeAt(0) % 2 && take(two)) { /* arme lourde à deux mains */ }
+    else {
+      take(best(melee.filter(a => EQ[a.eq].mains === 1), a => Math.min(a.cout, 6) + (/CRITIQUE|BLESSURE/.test(EQ[a.eq].mots) ? 2 : 0)));
+      take(best(lines.filter(a => EQ[a.eq].cat === 'bouclier'), a => -a.cout));
+    }
+    if (!has('cac')) take(two);
+    if (!has('tir')) take(best(lines.filter(a => EQ[a.eq].cat === 'tir' && EQ[a.eq].mains === 1), a => -a.cout));
+  }
+  armour();
+  // Reste : grenades, casque, masque à gaz.
+  if (free() >= 7 && !has('grenade') && fig.uid.charCodeAt(1) % 3 === 0) take(best(lines.filter(a => EQ[a.eq].cat === 'grenade'), a => -Math.abs(a.cout - 7)));
+  for (const k of ['casque_combat', 'masque_gaz']) if (free() >= 5) take(lines.find(a => a.eq === k));
+}
+
+/**
+ * Bande type prête à jouer : le CHEF et les minimums, une ou deux ÉLITES, puis un
+ * noyau de troupes (deux tiers de tireurs, un tiers de combattants), chacune
+ * équipée de façon cohérente (fusil + baïonnette, arme lourde, bouclier…),
+ * en restant valide pour le constructeur. Pas une liste du livre : une base
+ * solide à retoucher.
+ */
 export function starterDraft(fid: string, budget = fac(fid).budget ?? 700): Draft {
-  const d: Draft = { id: 'type-' + fid, nom: `Bande type — ${fac(fid).nom}`, faction: fid, budget, figurines: [] };
-  const units = Object.entries(unitsOf(fid));
+  const d: Draft = { id: 'type-' + fid, nom: `Bande type · ${budget} ducats`, faction: fid, budget, figurines: [] };
+  const units = Object.entries(unitsOf(fid)).filter(([, u]) => !(u.gloire ?? 0) && !/uniquement par/i.test(u.equip_txt ?? ''));
   const count = (id: string) => d.figurines.filter(f => f.unite === id).length;
-  const arm = (fig: DraftFig, room: number) => {
-    const ok = allowedFor(fid, fig).filter(a => (a.gloire ?? 0) === 0 && a.cout <= room);
-    const hasWeapon = fig.equip.some(e => ['tir', 'cac'].includes(EQ[e.eq]?.cat ?? ''));
-    if (hasWeapon) return;
-    const used = (eq: string) => d.figurines.reduce((k, f) => k + f.equip.filter(e => e.eq === eq).length, 0);
-    const pick = (cat: string) => ok.filter(a => EQ[a.eq].cat === cat && (a.limite == null || used(a.eq) < a.limite)).sort((a, b) => b.cout - a.cout)[0];
-    const fusil = ok.find(a => /fusil_verrou|fusil_semi/.test(a.eq)) ?? pick('tir');
-    const w = fig.equip.length < 3 ? ((d.figurines.length % 3 === 2 ? pick('cac') : fusil) ?? fusil ?? pick('cac')) : undefined;
-    if (w) fig.equip.push({ eq: w.eq, cout: w.cout, gloire: w.gloire });
-    const armure = ok.find(a => EQ[a.eq].cat === 'armure' && a.cout <= 15 && a.cout <= room - (w?.cout ?? 0));
-    if (armure && !fig.equip.some(e => EQ[e.eq]?.cat === 'armure')) fig.equip.push({ eq: armure.eq, cout: armure.cout, gloire: armure.gloire });
+  const room = () => d.budget - totals(d).ducats;
+  const canArm = (u: CatUnit) => !(['tir', 'cac'].every(c => (u.interdit ?? []).includes(c)));
+  const roleOf = (u: CatUnit, i: number): 'tir' | 'cac' => {
+    const t = statOf(u.tir), c = statOf(u.cac);
+    if (/sniper|tireur/i.test(u.nom)) return 'tir';
+    if (c > t) return 'cac';
+    if (t > c) return 'tir';
+    return i % 3 === 2 ? 'cac' : 'tir';
   };
-  const add = (id: string) => {
-    const f = newFig(fid, id);
-    const n = count(id); if (n) f.nom = `${f.nom} ${n + 1}`;
-    d.figurines.push(f); arm(f, d.budget - totals(d).ducats);
+  const add = (id: string, cap: number) => {
+    const u = unitsOf(fid)[id]; if (u.cout > room()) return false;
+    const f = newFig(fid, id); const n = count(id); if (n) f.nom = `${f.nom} ${n + 1}`;
+    d.figurines.push(f);
+    if (canArm(u)) kitOut(d, f, roleOf(u, d.figurines.length), Math.min(cap, room()));
     if (totals(d).ducats > d.budget) { d.figurines.pop(); return false; }
     return true;
   };
-  // Chef (et minimums), puis une ÉLITE, puis des troupes.
-  for (const [id, u] of units) for (let i = 0; i < (u.min ?? 0); i++) add(id);
-  const elites = units.filter(([id, u]) => u.elite && (u.max == null || count(id) < u.max) && !(u.gloire ?? 0)).sort((a, b) => a[1].cout - b[1].cout);
-  if (elites[0]) add(elites[0][0]);
-  const troops = units.filter(([, u]) => !u.elite && !(u.gloire ?? 0)).sort((a, b) => a[1].cout - b[1].cout);
-  let guard = 0;
-  while (guard++ < 40 && troops.length) {
-    const room = d.budget - totals(d).ducats;
-    const cand = troops.filter(([id, u]) => (u.max == null || count(id) < u.max) && u.cout <= room);
-    if (!cand.length) break;
-    // On alterne : la moins chère le plus souvent, parfois une plus forte.
-    const [id] = guard % 3 === 0 && cand.length > 1 ? cand[Math.min(cand.length - 1, 1 + (guard % cand.length))] : cand[0];
-    if (!add(id)) break;
+  // CHEF et minimums.
+  for (const [id, u] of units) for (let i = 0; i < (u.min ?? 0); i++) add(id, u.elite ? 70 : 30);
+  // Pas de CHEF imposé par un minimum : on prend l'unité CHEF.
+  if (!d.figurines.some(f => unitOf(fid, f)?.mots.includes('CHEF'))) { const chef = units.find(([, u]) => u.mots.includes('CHEF')); if (chef) add(chef[0], 70); }
+  // Une ou deux ÉLITES de soutien (les moins chères d'abord, sans doublon).
+  const elites = units.filter(([id, u]) => u.elite && count(id) === 0 && canArm(u)).sort((a, b) => a[1].cout - b[1].cout);
+  for (const [id] of elites.slice(0, budget >= 600 ? 2 : 1)) add(id, 45);
+  // Troupes : le noyau (la troupe sans maximum la moins chère), plus des spécialistes.
+  const troops = units.filter(([, u]) => !u.elite && canArm(u)).sort((a, b) => a[1].cout - b[1].cout);
+  const core = troops.find(([, u]) => u.max == null) ?? troops[0];
+  const specials = troops.filter(t => t !== core && t[1].cout <= 90);
+  let k = 0, guard = 0;
+  while (guard++ < 30 && room() >= (core?.[1].cout ?? 999) + 10 && d.figurines.length < 12) {
+    const sp = specials[k % Math.max(1, specials.length)];
+    const pick = k % 3 === 1 && sp && (sp[1].max == null || count(sp[0]) < sp[1].max) && sp[1].cout + 15 <= room() ? sp : core;
+    if (!pick || (pick[1].max != null && count(pick[0]) >= pick[1].max)) break;
+    if (!add(pick[0], pick === core ? 25 : 35)) break;
+    k++;
   }
+  // Le reste améliore l'équipement des troupes (armures, grenades).
+  for (const f of d.figurines) if (room() > 5) kitOut(d, f, roleOf(unitOf(fid, f)!, 0), (totals(d).figs[d.figurines.indexOf(f)].cost - (unitOf(fid, f)?.cout ?? 0)) + Math.min(room(), 20));
   return d;
 }
 
