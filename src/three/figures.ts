@@ -253,28 +253,65 @@ export async function loadCustomModel(key: string, p: UnitProfile, color: string
 // ---------------------------------------------------------------------------
 /** Clé de stockage : « decor:… » telle quelle (décors), sinon « unit:faction/unité ». */
 const libKey = (k: string) => k.startsWith('decor:') ? k : 'unit:' + k;
-type LibEntry = { file: string; rotY?: number; tint?: string; label?: string };
+/** Un modèle de la bibliothèque. `variants` : autres modèles proposés pour la même unité. */
+export type LibModel = { file: string; rotY?: number; tint?: string; label?: string };
+export type LibEntry = LibModel & { variants?: LibModel[] };
+
+let indexPromise: Promise<Record<string, LibEntry>> | null = null;
+/** index.json de la bibliothèque locale (vide s'il n'existe pas). */
+export function libraryIndex(): Promise<Record<string, LibEntry>> {
+  return indexPromise ??= fetch('./modeles/index.json', { cache: 'no-cache' })
+    .then(r => r.ok ? r.json() : {}).catch(() => ({}));
+}
+
+// Choix du modèle par unité, fait sur la page des figurines : fichier retenu,
+// ou GENERATED pour garder la figurine générée. Partagé par la page et le jeu.
+const CHOICE_KEY = 'tc-modele-choix';
+export const GENERATED = '';
+const choices = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(CHOICE_KEY) ?? '{}'); } catch { return {}; } };
+export function libraryChoice(unit: string): string | undefined { return choices()[unit]; }
+
+/** Modèle retenu pour une entrée : le choix du joueur s'il est encore proposé, sinon le modèle principal. */
+function chosenModel(unit: string, e: LibEntry): LibModel | null {
+  const c = choices()[unit];
+  if (c === GENERATED) return null;
+  return [e, ...(e.variants ?? [])].find(m => m.file === c) ?? e;
+}
+
+/** Copie dans IndexedDB le modèle `m` de la bibliothèque, s'il n'y est pas déjà. */
+async function storeLibModel(key: string, m: LibModel): Promise<boolean> {
+  const tag = `lib:${m.file}`;
+  const cur = await getModel(key).catch(() => undefined);
+  if (cur && cur.name === tag && (cur.rotY ?? 0) === (m.rotY ?? 0) && cur.tint === m.tint && cur.label === m.label) return true;
+  const r = await fetch('./modeles/' + encodeURI(m.file));
+  if (!r.ok) return false;
+  await putModel(key, { name: tag, ext: m.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: m.rotY ?? 0, tint: m.tint, label: m.label });
+  invalidateModel(key);
+  return true;
+}
+
+/** Retient le modèle choisi pour une unité (`file`, ou GENERATED) et l'applique tout de suite. */
+export async function setLibraryChoice(unit: string, file: string): Promise<void> {
+  const all = choices(); all[unit] = file;
+  localStorage.setItem(CHOICE_KEY, JSON.stringify(all));
+  const key = libKey(unit);
+  const e = (await libraryIndex())[unit];
+  const m = e ? chosenModel(unit, e) : null;
+  if (!m) { await deleteModel(key); invalidateModel(key); return; }
+  if (!await storeLibModel(key, m)) throw new Error(`fichier introuvable : ${m.file}`);
+}
 
 export async function syncLibrary(): Promise<string[]> {
-  let idx: Record<string, LibEntry>;
-  try {
-    const r = await fetch('./modeles/index.json', { cache: 'no-cache' });
-    if (!r.ok) return [];
-    idx = await r.json();
-  } catch { return []; }
+  const idx = await libraryIndex();
   const done: string[] = [];
   for (const [unit, e] of Object.entries(idx)) {
     const key = libKey(unit);
-    const tag = `lib:${e.file}`;
     const cur = await getModel(key).catch(() => undefined);
-    if (cur && cur.name === tag && (cur.rotY ?? 0) === (e.rotY ?? 0) && cur.tint === e.tint && cur.label === e.label) { done.push(key); continue; }
     if (cur && !cur.name.startsWith('lib:')) continue;            // import manuel : prioritaire
-    try {
-      const r = await fetch('./modeles/' + encodeURI(e.file));
-      if (!r.ok) continue;
-      await putModel(key, { name: tag, ext: e.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint, label: e.label });
-      invalidateModel(key); done.push(key);
-    } catch { /* fichier absent : on garde la figurine générée */ }
+    const m = chosenModel(unit, e);
+    if (!m) { if (cur) { await deleteModel(key); invalidateModel(key); } continue; }
+    try { if (await storeLibModel(key, m)) done.push(key); }
+    catch { /* fichier absent : on garde la figurine générée */ }
   }
   return done;
 }

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { FACTIONS, MERCS } from './data/catalogue';
 import { fromRegistre, type Registre } from './data/registre';
 import type { UnitProfile } from './data/types';
-import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from './three/figures';
+import { makeBase, proceduralFigure, loadCustomModel, putModel, getModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles, libraryIndex, setLibraryChoice, GENERATED } from './three/figures';
 import { designKey } from './three/minis/designs';
 
 const WIKI = 'https://static.wikia.nocookie.net/trench-crusade/images/';
@@ -85,7 +85,7 @@ const rim = new THREE.DirectionalLight('#9ab0ff', 1.2); rim.position.set(-4, 3, 
 const fill = new THREE.DirectionalLight('#ffe8c8', 1.0); fill.position.set(-3, 2, -5); scene.add(fill);
 const cam = new THREE.PerspectiveCamera(30, W / Hh, 0.05, 100);
 
-interface Card { e: Entry; ctx: CanvasRenderingContext2D; model: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; visible: boolean; tag: HTMLElement }
+interface Card { e: Entry; ctx: CanvasRenderingContext2D; model: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; visible: boolean; tag: HTMLElement; sel: HTMLSelectElement }
 const cards: Card[] = [];
 
 function buildModel(e: Entry): THREE.Group {
@@ -106,6 +106,24 @@ async function refreshCustom(c: Card) {
   fig.position.y = 0.12; fig.name = 'fig'; c.model.add(fig);
   const box = new THREE.Box3().setFromObject(c.model); box.getSize(c.size); box.getCenter(c.center);
   c.tag.textContent = obj ? 'Modèle importé' : '';
+  await fillChoice(c);
+}
+
+const IMPORT = '__import__';
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+/** Liste déroulante : figurine générée, modèle principal de la bibliothèque, ses variantes, et l'import manuel éventuel. */
+async function fillChoice(c: Card) {
+  const e = (await libraryIndex())[c.e.key];
+  const cur = await getModel('unit:' + c.e.key).catch(() => undefined);
+  const opts: [string, string][] = [[GENERATED, 'Figurine générée']];
+  if (e) opts.push([e.file, e.label ?? e.file.split('/').pop()!], ...(e.variants ?? []).map(v => [v.file, v.label ?? v.file.split('/').pop()!] as [string, string]));
+  let value = cur ? cur.name.replace(/^lib:/, '') : GENERATED;
+  if (cur && !cur.name.startsWith('lib:')) { opts.push([IMPORT, `Import : ${cur.name}`]); value = IMPORT; }
+  else if (!opts.some(([f]) => f === value)) opts.push([value, value.split('/').pop()!]);
+  c.sel.innerHTML = opts.map(([f, l]) => `<option value="${esc(f)}">${esc(l)}</option>`).join('');
+  c.sel.value = value;
+  const n = opts.length - 1;
+  c.sel.title = n > 1 ? `${n} modèles proposés pour cette unité` : 'Modèle 3D de cette unité';
 }
 
 // ------------------------------------------------------------- avis
@@ -142,6 +160,7 @@ for (const e of entries) {
       <div class="art">${art ? `<a href="${art[0]}" target="_blank" rel="noreferrer"><img loading="lazy" referrerpolicy="no-referrer" src="${art[0]}" alt=""></a>` : 'Aucune illustration trouvée'}</div></div>
     <div class="meta"><b>${e.name}</b><small>${e.socle} · ${e.key}</small></div>
     <div class="src">${art ? art[1] : ''}</div>
+    <label class="choix">Modèle <select></select></label>
     <div class="vote"><button data-v="ok">✓ Validé</button><button data-v="ko">✗ À revoir</button><label class="imp" title="Fichier STL, GLB ou OBJ (ex. MyMiniFactory) : il remplace ce modèle partout dans le jeu">Importer 3D<input type="file" accept=".stl,.glb,.gltf,.obj" hidden></label><button data-act="rot" title="Tourner le modèle importé d’un demi-tour">↻</button><button data-act="del" title="Revenir au modèle généré">✕</button><em class="tag"></em><input placeholder="Commentaire…" value="${(f.c ?? '').replace(/"/g, '&quot;')}"></div>`;
   card.querySelectorAll<HTMLButtonElement>('button[data-v]').forEach(b => b.onclick = () => {
     const v = b.dataset.v as 'ok' | 'ko';
@@ -156,16 +175,25 @@ for (const e of entries) {
   const canvas = card.querySelector('canvas')!;
   const model = buildModel(e);
   const box = new THREE.Box3().setFromObject(model);
-  const c: Card = { e, ctx: canvas.getContext('2d')!, model, size: box.getSize(new THREE.Vector3()), center: box.getCenter(new THREE.Vector3()), visible: false, tag: card.querySelector('.tag')! };
+  const c: Card = { e, ctx: canvas.getContext('2d')!, model, size: box.getSize(new THREE.Vector3()), center: box.getCenter(new THREE.Vector3()), visible: false, tag: card.querySelector('.tag')!, sel: card.querySelector('.choix select')! };
   cards.push(c);
   const ukey = 'unit:' + e.key;
+  c.sel.onchange = async () => {
+    if (c.sel.value === IMPORT) return;
+    c.sel.disabled = true;
+    try { await setLibraryChoice(e.key, c.sel.value); }
+    catch (err) { alert('Modèle indisponible : ' + (err as Error).message); }
+    c.sel.disabled = false;
+    await refreshCustom(c);
+  };
   card.querySelector<HTMLInputElement>('input[type=file]')!.onchange = async ev => {
     const file = (ev.target as HTMLInputElement).files?.[0]; if (!file) return;
     await putModel(ukey, { name: file.name, ext: file.name.split('.').pop()!.toLowerCase(), data: await file.arrayBuffer() });
     await refreshCustom(c);
   };
   card.querySelector<HTMLButtonElement>('[data-act=rot]')!.onclick = async () => { const m = await getModel(ukey); if (!m) return; m.rotY = ((m.rotY ?? 0) + Math.PI) % (Math.PI * 2); await putModel(ukey, m); await refreshCustom(c); };
-  card.querySelector<HTMLButtonElement>('[data-act=del]')!.onclick = async () => { await deleteModel(ukey); await refreshCustom(c); };
+  // Retenu comme choix : sans cela, la bibliothèque remettrait son modèle au prochain chargement.
+  card.querySelector<HTMLButtonElement>('[data-act=del]')!.onclick = async () => { await setLibraryChoice(e.key, GENERATED); await refreshCustom(c); };
   io.observe(canvas);
 }
 filter.onchange = () => root.querySelectorAll<HTMLElement>('[data-fac]').forEach(el => el.style.display = !filter.value || el.dataset.fac === filter.value ? '' : 'none');
@@ -182,7 +210,7 @@ libdir.onchange = async () => {
   libdir.value = '';
 };
 stats();
-syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); }).catch(() => {});
+syncLibrary().catch(() => []).then(() => listModelKeys()).then(keys => { for (const c of cards) if (keys.includes('unit:' + c.e.key)) refreshCustom(c); else fillChoice(c); }).catch(() => {});
 
 // ------------------------------------------------------------- boucle
 const q = new URLSearchParams(location.search);
