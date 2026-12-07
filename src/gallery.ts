@@ -205,8 +205,15 @@ document.getElementById('export')!.onclick = async () => {
 const libdir = document.getElementById('libdir') as HTMLInputElement;
 libdir.onchange = async () => {
   if (!libdir.files?.length) return;
-  try { const keys = await importLibraryFiles(libdir.files); for (const c of cards) if (keys.includes('unit:' + c.e.key)) await refreshCustom(c); alert(`${keys.length} modèle(s) importé(s) dans ce navigateur.`); }
+  const label = libdir.parentElement!, txt = label.firstChild!, before = txt.textContent;
+  try {
+    const keys = await importLibraryFiles(libdir.files, (n, t) => { txt.textContent = `Copie des modèles… ${n} / ${t}`; });
+    txt.textContent = 'Mise à jour des figurines…';
+    for (const c of cards) if (keys.includes('unit:' + c.e.key)) await refreshCustom(c); else await fillChoice(c);
+    alert(`${keys.length} modèle(s) importé(s) dans ce navigateur, avec tous les choix de la liste déroulante.`);
+  }
   catch (err) { alert('Import impossible : ' + (err as Error).message); }
+  txt.textContent = before;
   libdir.value = '';
 };
 stats();

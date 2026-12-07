@@ -257,11 +257,31 @@ const libKey = (k: string) => k.startsWith('decor:') ? k : 'unit:' + k;
 export type LibModel = { file: string; rotY?: number; tint?: string; label?: string };
 export type LibEntry = LibModel & { variants?: LibModel[] };
 
+// Bibliothèque importée depuis un dossier (site en ligne, sans dossier modeles/) :
+// index.json sous LIB_INDEX, chaque fichier listé sous « libfile:chemin ».
+const LIB_INDEX = 'libindex';
+const libFileKey = (file: string) => 'libfile:' + file;
+
+/** Réponse utilisable : présente et pas la page HTML de repli du serveur. */
+const usable = (r: Response) => r.ok && !(r.headers.get('content-type') ?? '').includes('text/html');
+
 let indexPromise: Promise<Record<string, LibEntry>> | null = null;
-/** index.json de la bibliothèque locale (vide s'il n'existe pas). */
+/** index.json de la bibliothèque : celui du serveur, sinon celui importé dans ce navigateur, sinon vide. */
 export function libraryIndex(): Promise<Record<string, LibEntry>> {
   return indexPromise ??= fetch('./modeles/index.json', { cache: 'no-cache' })
-    .then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    .then(r => usable(r) ? r.json() : Promise.reject())
+    .catch(async () => {
+      const m = await getModel(LIB_INDEX).catch(() => undefined);
+      return m ? JSON.parse(new TextDecoder().decode(m.data)) : {};
+    })
+    .catch(() => ({}));
+}
+
+/** Contenu d'un fichier de la bibliothèque : sur le serveur, sinon dans la copie importée. */
+async function libraryFile(file: string): Promise<ArrayBuffer | null> {
+  try { const r = await fetch('./modeles/' + encodeURI(file)); if (usable(r)) return await r.arrayBuffer(); } catch { /* hors ligne ou absent */ }
+  const m = await getModel(libFileKey(file)).catch(() => undefined);
+  return m ? m.data : null;
 }
 
 // Choix du modèle par unité, fait sur la page des figurines : fichier retenu,
@@ -283,9 +303,9 @@ async function storeLibModel(key: string, m: LibModel): Promise<boolean> {
   const tag = `lib:${m.file}`;
   const cur = await getModel(key).catch(() => undefined);
   if (cur && cur.name === tag && (cur.rotY ?? 0) === (m.rotY ?? 0) && cur.tint === m.tint && cur.label === m.label) return true;
-  const r = await fetch('./modeles/' + encodeURI(m.file));
-  if (!r.ok) return false;
-  await putModel(key, { name: tag, ext: m.file.split('.').pop()!.toLowerCase(), data: await r.arrayBuffer(), rotY: m.rotY ?? 0, tint: m.tint, label: m.label });
+  const data = await libraryFile(m.file);
+  if (!data) return false;
+  await putModel(key, { name: tag, ext: m.file.split('.').pop()!.toLowerCase(), data, rotY: m.rotY ?? 0, tint: m.tint, label: m.label });
   invalidateModel(key);
   return true;
 }
@@ -317,20 +337,37 @@ export async function syncLibrary(): Promise<string[]> {
 }
 
 /** Importe un dossier de modèles choisi par le joueur (index.json + fichiers 3D),
- *  pour retrouver sa bibliothèque sur un autre appareil sans la publier. */
-export async function importLibraryFiles(files: FileList | File[]): Promise<string[]> {
+ *  pour retrouver sa bibliothèque sur un autre appareil sans la publier.
+ *  Tous les modèles listés (variantes comprises) sont gardés dans ce navigateur :
+ *  la liste déroulante des figurines marche alors sans dossier modeles/ sur le serveur.
+ *  `onProgress(fait, total)` suit la copie. */
+export async function importLibraryFiles(files: FileList | File[], onProgress?: (done: number, total: number) => void): Promise<string[]> {
   const list = [...files];
+  // Chemin relatif au dossier choisi (sans le dossier lui-même), et nom seul en secours.
+  const rel = (f: File) => (f.webkitRelativePath || f.name).replace(/\\/g, '/').split('/').slice(f.webkitRelativePath ? 1 : 0).join('/').toLowerCase();
+  const byPath = new Map(list.map(f => [rel(f), f]));
   const byName = new Map(list.map(f => [f.name.toLowerCase(), f]));
-  const idxFile = byName.get('index.json');
+  const find = (file: string) => byPath.get(file.toLowerCase()) ?? byName.get(file.split('/').pop()!.toLowerCase());
+  const idxFile = byPath.get('index.json') ?? byName.get('index.json');
   if (!idxFile) throw new Error('index.json introuvable dans le dossier choisi');
-  const idx = JSON.parse(await idxFile.text()) as Record<string, LibEntry>;
+  const text = await idxFile.text();
+  const idx = JSON.parse(text) as Record<string, LibEntry>;
+  const wanted = [...new Set(Object.values(idx).flatMap(e => [e, ...(e.variants ?? [])].map(m => m.file)))].filter(find);
+  let n = 0;
+  for (const file of wanted) {
+    const f = find(file)!;
+    await putModel(libFileKey(file), { name: file, ext: file.split('.').pop()!.toLowerCase(), data: await f.arrayBuffer() });
+    onProgress?.(++n, wanted.length);
+  }
+  await putModel(LIB_INDEX, { name: 'index.json', ext: 'json', data: new TextEncoder().encode(text).buffer as ArrayBuffer });
+  indexPromise = Promise.resolve(idx);
+  // Pose sur chaque unité le modèle choisi (ou le principal), comme au démarrage.
   const done: string[] = [];
   for (const [unit, e] of Object.entries(idx)) {
-    const f = byName.get(e.file.split('/').pop()!.toLowerCase());
-    if (!f) continue;
     const key = libKey(unit);
-    await putModel(key, { name: `lib:${e.file}`, ext: e.file.split('.').pop()!.toLowerCase(), data: await f.arrayBuffer(), rotY: e.rotY ?? 0, tint: e.tint, label: e.label });
-    invalidateModel(key); done.push(key);
+    const m = chosenModel(unit, e);
+    if (!m) continue;
+    if (await storeLibModel(key, m).catch(() => false)) done.push(key);
   }
   return done;
 }
