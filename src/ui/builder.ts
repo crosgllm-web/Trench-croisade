@@ -13,6 +13,7 @@ import { fromRegistre, type Registre } from '../data/registre';
 import { saveCustomWarband, uid, type GameState, type MiniState } from '../game/state';
 import type { Warband } from '../data/types';
 import { esc, unitCard } from './cards';
+import { LISTES, STYLE_LABEL, listesOf, type ListeType } from '../data/bandesTypes';
 
 export interface Equip { eq: string; inclus?: boolean; cout?: number; gloire?: number; /** Campagne : pièce déjà possédée avant l'Intendance en cours. */ owned?: boolean }
 export interface DraftFig {
@@ -89,16 +90,28 @@ function whyNot(fid: string, fig: DraftFig, a: CatArmory): string[] {
 export function loadoutIssues(fid: string, fig: DraftFig): string[] {
   const out: string[] = [];
   const items = fig.equip.filter(e => EQ[e.eq]).map(e => ({ e, d: EQ[e.eq]!, a: armLine(fid, e.eq) }));
-  const hands = (cat: string) => items.filter(x => x.d.cat === cat).reduce((n, x) => n + (x.d.mains || 1), 0);
-  if (hands('tir') > 2) out.push('trop d’armes de tir (2 mains au maximum)');
-  if (hands('cac') > 2) out.push('trop d’armes de corps à corps (2 mains au maximum)');
+  // FORT : une arme de mêlée LOURD à deux mains se tient comme une arme à une main (grande hache + épée), sauf ENCOMBRANT.
+  const u = unitOf(fid, fig);
+  const fort = !!u && (u.mots.includes('FORT') || fig.options.some(o => /^(Gagne|Mot-clé)[^(;.]*FORT/.test(u.options?.find(x => x.id === o)?.texte ?? '')));
+  const mainsOf = (d: { cat: string; mains: number; mots: string }) => d.cat === 'cac' && d.mains === 2 && fort && /LOURD/.test(d.mots) && !/ENCOMBRANT/.test(d.mots) ? 1 : d.mains || 1;
+  const hands = (cat: string) => items.filter(x => x.d.cat === cat).reduce((n, x) => n + mainsOf(x.d), 0);
+  // Unités à bras multiples (Amalgame : « Jusqu’à 6 armes de tir/CàC, 2 exemplaires max d’une même arme »).
+  const multi = unitOf(fid, fig)?.equip_txt?.match(/Jusqu.à (\d+) armes/i);
+  if (multi) {
+    const w = items.filter(x => x.d.cat === 'tir' || x.d.cat === 'cac');
+    if (w.reduce((n, x) => n + (x.d.mains === 2 ? 2 : 1), 0) > +multi[1]) out.push(`trop d’armes (${multi[1]} mains au maximum)`);
+    const ids = w.map(x => x.e.eq); if (ids.some(id => ids.filter(y => y === id).length > 2)) out.push('2 exemplaires au plus d’une même arme');
+  } else {
+    if (hands('tir') > 2) out.push('trop d’armes de tir (2 mains au maximum)');
+    if (hands('cac') > 2) out.push('trop d’armes de corps à corps (2 mains au maximum)');
+  }
   if (new Set(items.filter(x => x.d.cat === 'grenade').map(x => x.e.eq)).size > 1) out.push('un seul type de grenade');
   if (items.filter(x => x.d.cat === 'armure').length > 1) out.push('une seule armure');
   const shields = items.filter(x => x.d.cat === 'bouclier');
   if (shields.length > 1) out.push('un seul bouclier');
   if (shields.length) {
     const shCombo = shields.some(x => comboOf(fid, x.e.eq));
-    for (const x of items) if ((x.d.cat === 'tir' || x.d.cat === 'cac') && x.d.mains === 2 && !(shCombo && comboOf(fid, x.e.eq)))
+    for (const x of items) if ((x.d.cat === 'tir' || x.d.cat === 'cac') && mainsOf(x.d) === 2 && !(shCombo && comboOf(fid, x.e.eq)))
       out.push(`${x.d.nom} : arme à 2 mains avec un bouclier (il faut « Combo bouclier » des deux côtés)`);
   }
   if (items.some(x => x.e.eq === 'baionnette') && !items.some(x => x.d.cat === 'tir' && hasTenon(fid, x.e.eq)))
@@ -184,108 +197,212 @@ const statOf = (s: string) => { const m = s.replace('−', '-').match(/([+-]?\d+
 const rangeOf = (eq: string) => { const m = EQ[eq]?.portee?.match(/(\d+)/); return m ? +m[1] : 0; };
 const isRifle = (eq: string) => /fusil|arquebuse|djézaïl|carabine|mousquet/i.test(EQ[eq]?.nom ?? '');
 
+/**
+ * Rôle d'une figurine dans la bande type, d'après le guide « Créer sa bande » :
+ * - tir : fusil pour qui garde un objectif de son côté (v pair), arme à
+ *   chevrotine pour qui avance au contact (v impair), baïonnette en mêlée ;
+ * - cac : épée + bouclier (ancre d'objectif, v pair) ou deux armes à une main
+ *   (deux attaques, deux fois plus de marqueurs de sang, v impair), et des
+ *   grenades ou un Molotov pour préparer la charge ;
+ * - musicien : instrument (une main) et pistolet ou gourdin.
+ */
+type Role = 'tir' | 'cac' | 'musicien';
+
 /** Équipe une figurine selon son rôle, dans la limite de `cap` ducats, sans enfreindre les règles. */
-function kitOut(d: Draft, fig: DraftFig, role: 'tir' | 'cac', cap: number) {
-  const fid = d.faction;
+function kitOut(d: Draft, fig: DraftFig, role: Role, cap: number, v = 0) {
+  const fid = d.faction, u = unitOf(fid, fig);
   const spent = () => fig.equip.reduce((n, e) => n + (e.inclus ? 0 : e.cout ?? 0), 0);
   const free = () => cap - spent();
-  const ok = (a: CatArmory) => !(a.gloire ?? 0) && a.cout <= free() && !blockers(d, fig, a).length;
+  const ok = (a?: CatArmory) => !!a && !(a.gloire ?? 0) && a.cout <= free() && !blockers(d, fig, a).length;
   const take = (a?: CatArmory) => { if (a && ok(a)) { fig.equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire }); return true; } return false; };
   const lines = armory(fid).filter(a => EQ[a.eq]);
+  const line = (id: string) => lines.find(a => a.eq === id);
   const has = (cat: string) => fig.equip.some(e => EQ[e.eq]?.cat === cat);
+  const of = (cat: string, f: (a: CatArmory) => boolean = () => true) => lines.filter(a => EQ[a.eq].cat === cat && f(a));
   const best = (list: CatArmory[], score: (a: CatArmory) => number) => list.filter(ok).sort((x, y) => score(y) - score(x))[0];
-  const sniper = /sniper|tireur/i.test(unitOf(fid, fig)?.nom ?? '');
-  // 1. L'armure d'abord pour les ÉLITES (elles vivent longtemps), sinon après l'arme.
-  const armour = () => { if (!has('armure')) take(best(lines.filter(a => EQ[a.eq].cat === 'armure'), a => Math.min(a.cout, free() - (role === 'tir' ? 10 : 4)))); };
-  if (unitOf(fid, fig)?.elite && free() >= 60) armour();
-  if (role === 'tir' && !has('tir')) {
-    const guns = lines.filter(a => EQ[a.eq].cat === 'tir' && EQ[a.eq].mains === 2 && rangeOf(a.eq) >= 18);
-    const pick = sniper ? best(guns, a => (/sniper/i.test(a.eq) ? 100 : 0) + a.cout)
-      : best(guns.filter(a => a.cout <= Math.max(15, free() * 0.5)), a => (isRifle(a.eq) ? 50 : 0) + a.cout) ?? best(guns, a => -a.cout);
-    take(pick) || take(best(lines.filter(a => EQ[a.eq].cat === 'tir'), a => -a.cout));
-    // Baïonnette si l'arme a un tenon, sinon une petite arme de corps à corps.
-    if (!has('cac')) take(lines.find(a => a.eq === 'baionnette')) || take(best(lines.filter(a => EQ[a.eq].cat === 'cac' && EQ[a.eq].mains === 1), a => -a.cout));
+  const cheapest = (list: CatArmory[]) => best(list, a => -a.cout);
+  const sniper = /sniper|tireur/i.test(u?.nom ?? '');
+  const fort = (u?.mots ?? []).includes('FORT') || fig.options.some(o => /fort/i.test(o));
+  const chief = !!u?.mots.includes('CHEF'), elite = !!u?.elite;
+  // Armes de mêlée à une main, de la moins chère « qui convient » : pas le couteau (−1 dé) s'il y a mieux.
+  const oneHand = of('cac', a => EQ[a.eq].mains === 1 && a.eq !== 'baionnette');
+  const goodOneHand = () => best(oneHand, a => (/\+1 DÉ/.test(EQ[a.eq].mots) && !/BLESSURE/.test(EQ[a.eq].mots) ? 8 : 0) + (/CRITIQUE/.test(EQ[a.eq].mots) || a.eq === 'epee_hache' ? 5 : 0) + (a.eq === 'couteau_tranchee' ? -20 : 0) - Math.max(0, a.cout - 5));
+  const sideArm = () => best(oneHand, a => (a.eq === 'couteau_tranchee' ? -20 : 0) - a.cout);
+  const armour = (renforcee: boolean) => {
+    if (has('armure')) return;
+    const std = line('armure_standard'), ren = line('armure_renforcee');
+    if (!(renforcee && take(ren))) take(std) || take(cheapest(of('armure')));
+  };
+  // 1. Le CHEF et les ÉLITES qui font tourner la bande sont protégés en premier.
+  if (chief && free() >= 30) armour(free() >= 70);
+  else if (elite && free() >= 25) armour(false);
+  if (role === 'musicien') {
+    take(line('instrument'));
+    take(line('pistolet')) || take(sideArm());
+  } else if (role === 'tir' && !has('tir')) {
+    const guns = of('tir', a => EQ[a.eq].mains === 2 && !/LOURD/.test(EQ[a.eq].mots) || (fort && EQ[a.eq].mains === 2));
+    const rifle = sniper ? best(guns, a => (/sniper/i.test(a.eq) ? 100 : 0) + rangeOf(a.eq) - a.cout)
+      : best(guns.filter(a => rangeOf(a.eq) >= 18 && a.cout <= 15), a => (a.eq === 'fusil_verrou' ? 50 : isRifle(a.eq) ? 20 : 0) - a.cout);
+    const shotgun = best(guns.filter(a => rangeOf(a.eq) <= 12 && a.cout <= 15), a => (/\+1 DÉ/.test(EQ[a.eq].mots) ? 20 : 0) - a.cout);
+    (v % 2 && !sniper ? take(shotgun) || take(rifle) : take(rifle) || take(shotgun)) || take(cheapest(of('tir')));
+    // Une arme de mêlée pour tout le monde : la baïonnette (2) si l'arme a un tenon, sinon la moins chère qui convient.
+    if (!has('cac')) take(line('baionnette')) || take(sideArm());
   } else if (role === 'cac' && !has('cac')) {
-    const melee = lines.filter(a => EQ[a.eq].cat === 'cac' && a.eq !== 'baionnette');
-    const two = best(melee.filter(a => EQ[a.eq].mains === 2 && a.cout <= free() * 0.6), a => a.cout + (/LOURD/.test(EQ[a.eq].mots) ? -3 : 0));
-    if (fig.uid.charCodeAt(0) % 2 && take(two)) { /* arme lourde à deux mains */ }
-    else {
-      take(best(melee.filter(a => EQ[a.eq].mains === 1), a => Math.min(a.cout, 6) + (/CRITIQUE|BLESSURE/.test(EQ[a.eq].mots) ? 2 : 0)));
-      take(best(lines.filter(a => EQ[a.eq].cat === 'bouclier'), a => -a.cout));
+    // ÉLITES fortes ou FORTES : une grosse arme ; sinon épée + bouclier ou deux armes.
+    const big = best(of('cac', a => EQ[a.eq].mains === 2 && a.eq !== 'baionnette' && (fort || !/LOURD/.test(EQ[a.eq].mots) || elite)), a => a.cout);
+    if ((fort || (elite && !chief)) && v % 2 && big && big.cout <= free() * 0.5) take(big);
+    if (!has('cac')) {
+      take(goodOneHand());
+      if (v % 2) take(line('epee_hache')) || take(sideArm());
+      else take(line('bouclier_tranchee')) || take(cheapest(of('bouclier')));
     }
-    if (!has('cac')) take(two);
-    if (!has('tir')) take(best(lines.filter(a => EQ[a.eq].cat === 'tir' && EQ[a.eq].mains === 1), a => -a.cout));
+    if (!has('cac')) take(sideArm()) || take(big);
+    // Préparer la charge : Molotov ou grenades (ignorent le couvert).
+    if (!has('grenade')) take(best(of('grenade'), a => (/FEU/.test(EQ[a.eq].mots) ? 3 : 0) - a.cout));
+    if (!has('tir') && (chief || elite)) take(line('pistolet'));
   }
-  armour();
-  // Reste : grenades, casque, masque à gaz.
-  if (free() >= 7 && !has('grenade') && fig.uid.charCodeAt(1) % 3 === 0) take(best(lines.filter(a => EQ[a.eq].cat === 'grenade'), a => -Math.abs(a.cout - 7)));
-  for (const k of ['casque_combat', 'masque_gaz']) if (free() >= 5) take(lines.find(a => a.eq === k));
+  if (!has('cac') && !has('tir')) take(sideArm());
+  // 2. Les autres ÉLITES : une armure s'il reste de quoi.
+  if ((chief || elite) && free() >= 15) armour(chief && free() >= 40);
 }
 
-/**
- * Bande type prête à jouer : le CHEF et les minimums, une ou deux ÉLITES, puis un
- * noyau de troupes (deux tiers de tireurs, un tiers de combattants), chacune
- * équipée de façon cohérente (fusil + baïonnette, arme lourde, bouclier…),
- * en restant valide pour le constructeur. Pas une liste du livre : une base
- * solide à retoucher.
- */
-export function starterDraft(fid: string, budget = fac(fid).budget ?? 700): Draft {
+/** Bande type : une liste écrite du guide si elle existe pour ce budget, sinon le générateur. */
+export function starterDraft(fid: string, budget = fac(fid).budget ?? 700, style: 'tenir' | 'frapper' | 'gen' = 'tenir'): Draft {
+  const l = style === 'gen' ? undefined : listesOf(fid).find(x => x.budget === budget && x.style === style);
+  if (l) return listeDraft(l);
   const d: Draft = { id: 'type-' + fid, nom: `Bande type · ${budget} ducats`, faction: fid, budget, figurines: [] };
   return growDraft(d);
 }
 
-/** Complète une bande (recrues et équipement) jusqu'à son budget. Sert aussi à faire grandir la bande de l'IA en campagne. */
+/** Construit le brouillon d'une liste écrite. */
+export function listeDraft(l: ListeType): Draft {
+  const d: Draft = { id: `type-${l.faction}-${l.budget}-${l.style}`, nom: `${STYLE_LABEL[l.style]} · ${l.budget} ducats`, faction: l.faction, budget: l.budget, figurines: [],
+    notes: `Pour : ${l.pour}.\n` + l.jeu.map(j => '• ' + j).join('\n') };
+  const arm = armory(l.faction);
+  for (const lf of l.figs) for (let i = 0; i < (lf.x ?? 1); i++) {
+    const f = newFig(l.faction, lf.u);
+    f.options = [...(lf.o ?? [])];
+    for (const eq of lf.e ?? []) { const a = arm.find(x => x.eq === eq); f.equip.push({ eq, cout: a?.cout ?? 0, gloire: a?.gloire ?? 0 }); }
+    const base = lf.nom ?? f.nom, same = d.figurines.filter(x => x.nom === base || x.nom.startsWith(base + ' ')).length;
+    f.nom = same ? `${base} ${same + 1}` : base;
+    d.figurines.push(f);
+  }
+  return d;
+}
+
+/**
+ * Complète une bande (recrues et équipement) jusqu'à son budget, selon l'ordre du
+ * guide « Créer sa bande » : le CHEF et les ÉLITES qui font tourner la bande,
+ * puis assez de figurines (le moral et les objectifs se jouent au nombre), une
+ * arme de mêlée pour chacune, une arme de tir selon le rôle, les améliorations
+ * de caractéristique (Légionnaire, Compagnon de la Mouche, Force du fanatique)
+ * avant les armes chères, la protection sur les figurines chères, et pas de
+ * « sapin de Noël ». Sert aussi à faire grandir la bande de l'IA en campagne.
+ */
 export function growDraft(d: Draft): Draft {
   const fid = d.faction, budget = d.budget;
   const units = Object.entries(unitsOf(fid)).filter(([, u]) => !(u.gloire ?? 0) && !/uniquement par/i.test(u.equip_txt ?? ''));
-  const count = (id: string) => d.figurines.filter(f => f.unite === id).length;
+  const count = (id: string) => d.figurines.filter(f => !f.merc && f.unite === id).length;
   const room = () => d.budget - totals(d).ducats;
-  const canArm = (u: CatUnit) => !(['tir', 'cac'].every(c => (u.interdit ?? []).includes(c)));
-  const roleOf = (u: CatUnit, i: number): 'tir' | 'cac' => {
+  const canArm = (u: CatUnit) => !(['tir', 'cac'].every(c => (u.interdit ?? []).includes(c))) && !(u.autorise && !u.autorise.length);
+  let n = d.figurines.length;
+  const roleOf = (u: CatUnit, i: number): Role => {
     const t = statOf(u.tir), c = statOf(u.cac);
+    // Ce que l'unité a le droit de porter décide d'abord (Héraut : armes de tir seulement).
+    const allowed = (cat: string) => !(u.interdit ?? []).includes(cat) && (!u.autorise || u.autorise.some(e => EQ[e]?.cat === cat));
+    if (!allowed('cac') && allowed('tir')) return 'tir';
+    if (!allowed('tir') && allowed('cac')) return 'cac';
     if (/sniper|tireur/i.test(u.nom)) return 'tir';
     if (c > t) return 'cac';
     if (t > c) return 'tir';
-    return i % 3 === 2 ? 'cac' : 'tir';
+    return i % 5 === 1 || i % 5 === 3 ? 'cac' : 'tir';
   };
-  const add = (id: string, cap: number) => {
+  const add = (id: string, cap: number, role?: Role) => {
     const u = unitsOf(fid)[id]; if (u.cout > room()) return false;
-    const f = newFig(fid, id); const n = count(id); if (n) f.nom = `${f.nom} ${n + 1}`;
-    d.figurines.push(f);
-    if (canArm(u)) kitOut(d, f, roleOf(u, d.figurines.length), Math.min(cap, room()));
-    if (totals(d).ducats > d.budget) { d.figurines.pop(); return false; }
+    const f = newFig(fid, id); const k = count(id); if (k) f.nom = `${f.nom} ${k + 1}`;
+    d.figurines.push(f); n++;
+    if (canArm(u)) kitOut(d, f, role ?? roleOf(u, n), Math.min(cap, room()), n);
+    if (totals(d).ducats > d.budget) { d.figurines.pop(); n--; return false; }
     return true;
   };
-  // CHEF et minimums.
-  for (const [id, u] of units) while (count(id) < (u.min ?? 0)) if (!add(id, u.elite ? 70 : 30)) break;
-  // Pas de CHEF imposé par un minimum : on prend l'unité CHEF.
-  if (!d.figurines.some(f => unitOf(fid, f)?.mots.includes('CHEF'))) { const chef = units.find(([, u]) => u.mots.includes('CHEF')); if (chef) add(chef[0], 70); }
-  // Une ou deux ÉLITES de soutien (les moins chères d'abord, sans doublon).
-  const elites = units.filter(([id, u]) => u.elite && count(id) === 0 && canArm(u)).sort((a, b) => a[1].cout - b[1].cout);
-  for (const [id] of elites.slice(0, budget >= 600 ? 2 : 1)) add(id, 45);
-  // Troupes : le noyau (la troupe sans maximum la moins chère), plus des spécialistes.
-  const troops = units.filter(([, u]) => !u.elite && canArm(u)).sort((a, b) => a[1].cout - b[1].cout);
+  // 1. Le CHEF (bien protégé) et les minimums.
+  const chefCap = budget >= 650 ? 75 : 50;
+  for (const [id, u] of units) while (count(id) < (u.min ?? 0)) if (!add(id, u.mots.includes('CHEF') ? chefCap : u.elite ? 40 : 15)) break;
+  if (!d.figurines.some(f => unitOf(fid, f)?.mots.includes('CHEF'))) { const chef = units.find(([, u]) => u.mots.includes('CHEF')); if (chef) add(chef[0], chefCap); }
+  // 2. Une ou deux ÉLITES de soutien (aura, soins, Marionnettiste), les moins chères d'abord.
+  const elites = units.filter(([id, u]) => u.elite && count(id) === 0 && canArm(u) && !u.mots.includes('CHEF')).sort((a, b) => a[1].cout - b[1].cout);
+  for (const [id] of elites.slice(0, budget >= 600 ? 2 : 1)) if (d.figurines.length < 4) add(id, 35);
+  // 3. Assez de figurines : un noyau bon marché, équipé au plus juste, plus quelques spécialistes.
+  const troops = units.filter(([, u]) => !u.elite && (canArm(u) || (u.autorise && !u.autorise.length))).sort((a, b) => a[1].cout - b[1].cout);
   const core = troops.find(([, u]) => u.max == null) ?? troops[0];
-  const specials = troops.filter(t => t !== core && t[1].cout <= 90);
-  let k = 0, guard = 0;
-  const cap = Math.max(12, d.figurines.length + 4);
-  while (guard++ < 30 && room() >= (core?.[1].cout ?? 999) + 10 && d.figurines.length < cap) {
+  const specials = troops.filter(t => t !== core && t[1].cout <= 70);
+  const musician = !!armory(fid).find(a => a.eq === 'instrument') && !d.figurines.some(f => f.equip.some(e => e.eq === 'instrument'));
+  let k = 0, guard = 0, music = musician;
+  const maxFigs = Math.max(14, d.figurines.length + 4);
+  while (guard++ < 30 && core && room() >= core[1].cout + 8 && d.figurines.length < maxFigs) {
     const sp = specials[k % Math.max(1, specials.length)];
-    const pick = k % 3 === 1 && sp && (sp[1].max == null || count(sp[0]) < sp[1].max) && sp[1].cout + 15 <= room() ? sp : core;
-    if (!pick || (pick[1].max != null && count(pick[0]) >= pick[1].max)) break;
-    if (!add(pick[0], pick === core ? 25 : 35)) break;
+    const pick = k % 4 === 2 && sp && (sp[1].max == null || count(sp[0]) < sp[1].max) && sp[1].cout + 20 <= room() ? sp : core;
+    if (pick[1].max != null && count(pick[0]) >= pick[1].max) break;
+    const role: Role | undefined = music && pick === core && k === 1 ? 'musicien' : undefined;
+    if (!add(pick[0], role ? 24 : pick === core ? 16 : 25, role)) break;
+    if (role) music = false;
     k++;
   }
-  // Le reste améliore l'équipement des troupes (armures, grenades).
-  for (const f of d.figurines) if (room() > 5) kitOut(d, f, roleOf(unitOf(fid, f)!, 0), (totals(d).figs[d.figurines.indexOf(f)].cost - (unitOf(fid, f)?.cout ?? 0)) + Math.min(room(), 20));
+  // 4. Ce qui reste, dans l'ordre du guide.
+  const figs = () => d.figurines.map((f, i) => ({ f, i, u: unitOf(fid, f)! })).filter(x => x.u && canArm(x.u));
+  const isTroop = (x: { u: CatUnit }) => !x.u.elite;
+  //  a. Améliorations de caractéristique (+1 dé vaut plus qu'une arme), sur la moitié au plus des troupes d'une unité.
+  for (const x of figs()) {
+    if (x.f.options.length || x.f.merc) continue;
+    const role = x.f.equip.some(e => EQ[e.eq]?.cat === 'tir' && (EQ[e.eq]!.mains === 2)) ? 'tir' : 'cac';
+    const opts = (x.u.options ?? []).filter(o => /l[ée]gionnaire|compagnon|force du/i.test(o.nom) && (o.cout ?? 0) <= room())
+      .filter(o => !/\((tir|càc|cac)\)/i.test(o.nom) || (role === 'tir' ? /tir/i.test(o.nom) : /c[àa]c/i.test(o.nom)));
+    const o = opts[0]; if (!o) continue;
+    const same = d.figurines.filter(f => f.unite === x.f.unite);
+    if (same.filter(f => f.options.includes(o.id)).length * 2 + 2 > same.length) continue;
+    if (o.max != null && d.figurines.filter(f => f.unite === x.f.unite && f.options.includes(o.id)).length >= o.max) continue;
+    x.f.options.push(o.id);
+    if (totals(d).ducats > d.budget) x.f.options.pop();
+  }
+  //  b. Protection et grenades sur les figurines chères et exposées, puis les troupes de mêlée.
+  const order = figs().sort((a, b) => (+!!b.u.mots.includes('CHEF') - +!!a.u.mots.includes('CHEF')) || (+b.u.elite - +a.u.elite) || (b.u.cout - a.u.cout));
+  for (const x of order) {
+    if (room() < 5) break;
+    const extra = x.u.mots.includes('CHEF') ? 45 : x.u.elite ? 20 : 12;
+    const spent = x.f.equip.reduce((s, e) => s + (e.inclus ? 0 : e.cout ?? 0), 0);
+    const role: Role = x.f.equip.some(e => e.eq === 'instrument') ? 'musicien' : x.f.equip.some(e => EQ[e.eq]?.cat === 'tir' && EQ[e.eq]!.mains === 2) ? 'tir' : 'cac';
+    kitOut(d, x.f, role, spent + Math.min(room(), extra), x.i);
+    if (isTroop(x) && role === 'cac' && room() >= 5) {
+      const g = armory(fid).filter(a => EQ[a.eq]?.cat === 'grenade' && !a.gloire && a.cout <= Math.min(room(), 10) && !blockers(d, x.f, a).length).sort((a, b) => a.cout - b.cout)[0];
+      if (g && !x.f.equip.some(e => EQ[e.eq]?.cat === 'grenade')) x.f.equip.push({ eq: g.eq, cout: g.cout, gloire: g.gloire });
+    }
+    if (totals(d).ducats > d.budget) { /* ne devrait pas arriver */ x.f.equip.pop(); }
+  }
+  //  c. S'il reste vraiment de quoi : une armure aux tireurs qui tiendront un objectif à découvert.
+  for (const x of figs()) {
+    const a = armory(fid).find(l => l.eq === 'armure_standard');
+    if (!a || room() < a.cout || !isTroop(x) || x.f.equip.some(e => EQ[e.eq]?.cat === 'armure') || !x.f.equip.some(e => isRifle(e.eq))) continue;
+    if (!blockers(d, x.f, a).length) x.f.equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire });
+  }
   return d;
+}
+
+/** Les bandes types d'une faction : listes écrites du guide, puis la bande générée. */
+export function startersOf(fid: string, budget: number): { key: string; label: string }[] {
+  return [
+    ...listesOf(fid).map((l, i) => ({ key: 'l' + LISTES.indexOf(l), label: `${STYLE_LABEL[l.style]} · ${l.budget} d. (ton guide)` })),
+    { key: 'gen', label: `Générée selon le guide · ${budget} d.` },
+  ];
 }
 
 /** Bandes types de toutes les factions et variantes (moteur). */
 let starterCache: Warband[] | null = null;
 export function starterWarbands(): Warband[] {
   if (starterCache) return starterCache;
-  const reg: Registre = { format: 'registre-trench-crusade', bandes: Object.keys(FACTIONS).map(fid => { const d = starterDraft(fid); return { ...d, figurines: d.figurines.map(f => ({ ...f })) }; }) };
+  const reg: Registre = { format: 'registre-trench-crusade', bandes: Object.keys(FACTIONS).flatMap(fid => {
+    const ds = listesOf(fid).length ? listesOf(fid).map(listeDraft) : [starterDraft(fid)];
+    return ds.map(d => ({ ...d, nom: listesOf(fid).length ? `${d.nom} (guide)` : d.nom, figurines: d.figurines.map(f => ({ ...f })) }));
+  }) };
   starterCache = fromRegistre(reg).bands;
   return starterCache;
 }
@@ -311,6 +428,7 @@ export class Builder {
   private sel: string | null = null;
   private showAll = false;
   private pcat = '';
+  private startKey = '';
   constructor(private host: HTMLElement, init: Draft | null, private onDone: (saved?: Warband) => void, private camp?: CampMode) {
     const fid = init?.faction ?? 'antioche';
     this.d = init ? structuredClone(init) : { id: uid(), nom: 'Nouvelle bande', faction: fid, budget: fac(fid).budget ?? 700, figurines: [] };
@@ -433,6 +551,7 @@ export class Builder {
           <h4>Mercenaires</h4><ul>${mercsFor(d.faction).map(([id, u]) => unitRow(id, u, true)).join('') || '<li class="small">Aucun pour cette faction.</li>'}</ul>
           ${MERC_RULES.length ? `<details class="small"><summary>Règles des mercenaires</summary>${MERC_RULES.map(r => `<p><b>${esc(r.nom)}</b> : ${esc(r.texte)}</p>`).join('')}</details>` : ''}</section>
         <section class="bband"><h4>Ta bande · ${d.figurines.length} figurine${d.figurines.length > 1 ? 's' : ''}</h4>
+          ${d.notes ? `<details class="small bnotes"><summary>Comment la jouer</summary>${esc(d.notes).split('\n').join('<br>')}</details>` : ''}
           ${d.figurines.map(figCard).join('') || '<p class="small">Ajoute des unités avec « + », ou pars d’une bande type.</p>'}</section>
         <section class="bdetail">${si >= 0 ? this.detail(d.figurines[si], si, t.figs[si]) : '<p class="small">Choisis une figurine de ta bande pour voir sa fiche et l’équiper.</p>'}</section>
       </div>
@@ -441,7 +560,7 @@ export class Builder {
           : `<div class="tot ${t.ducats > d.budget ? 'bad' : ''}"><b>${t.ducats}</b> / ${d.budget} ducats${t.gloire ? ` · ${t.gloire} ☼ gloire` : ''}</div>`}
         ${t.warnings.length ? `<details class="warns" ${t.warnings.length <= 3 ? 'open' : ''}><summary>${t.warnings.length} point${t.warnings.length > 1 ? 's' : ''} à corriger</summary><ul>${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : '<p class="ok small">Bande valide.</p>'}
         ${this.camp ? `<div class="row"><button class="primary" data-bsave>Terminer l’Intendance</button><button class="ghost" data-bclose>Annuler les achats</button></div>`
-          : `<div class="row"><button class="primary" data-bsave>Enregistrer la bande</button><button data-bstarter>Remplir avec une bande type</button>
+          : `<div class="row"><button class="primary" data-bsave>Enregistrer la bande</button><label class="small">Bande type <select data-bstartsel>${startersOf(d.faction, d.budget).map(o => `<option value="${o.key}" ${o.key === this.startKey ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label><button data-bstarter>Remplir</button>
           <button data-bexport>Exporter (format Registre)</button><button class="ghost" data-bclose>Fermer</button></div>`}
       </footer></div>`;
     this.host.querySelectorAll<HTMLElement>('.bcols > section').forEach((el, k) => { el.scrollTop = scroll[k] ?? 0; });
@@ -483,7 +602,9 @@ export class Builder {
       if (!fig || !a || blockers(d, fig, a).length) return;
       fig.equip.push({ eq: a.eq, cout: a.cout, gloire: a.gloire });
     } else if (el.dataset.pcat != null) this.pcat = el.dataset.pcat;
-    else if ('bstarter' in el.dataset) { if (d.figurines.length && !confirm('Remplacer la bande par une bande type ?')) return; const s = starterDraft(d.faction, d.budget); d.figurines = s.figurines; }
+    else if ('bstarter' in el.dataset) { if (d.figurines.length && !confirm('Remplacer la bande par une bande type ?')) return; const key = this.host.querySelector<HTMLSelectElement>('[data-bstartsel]')?.value ?? 'gen'; this.startKey = key;
+      const s = key.startsWith('l') ? listeDraft(LISTES[+key.slice(1)]) : starterDraft(d.faction, d.budget, 'gen');
+      d.figurines = s.figurines; d.notes = s.notes; if (key.startsWith('l')) d.budget = s.budget; }
     else if ('bexport' in el.dataset) {
       const blob = new Blob([JSON.stringify({ format: 'registre-trench-crusade', version: 1, bandes: [d] }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${d.nom.replace(/[^\p{L}\d]+/gu, '_')}.json`; a.click();
