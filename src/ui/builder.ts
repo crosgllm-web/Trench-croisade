@@ -14,8 +14,25 @@ import { saveCustomWarband, uid, type GameState, type MiniState } from '../game/
 import type { Warband } from '../data/types';
 import { esc, unitCard } from './cards';
 
-interface Equip { eq: string; inclus?: boolean; cout?: number; gloire?: number }
-export interface DraftFig { uid: string; unite: string; merc?: boolean; nom: string; options: string[]; equip: Equip[] }
+export interface Equip { eq: string; inclus?: boolean; cout?: number; gloire?: number; /** Campagne : pièce déjà possédée avant l'Intendance en cours. */ owned?: boolean }
+export interface DraftFig {
+  uid: string; unite: string; merc?: boolean; nom: string; options: string[]; equip: Equip[];
+  // --- campagne
+  /** Points d'expérience (ÉLITES). */
+  xp?: number;
+  /** Cicatrices de combat. */
+  cicatrices?: number;
+  /** Séquelles de la table des traumatismes. */
+  sequelles?: string[];
+  /** Compétences apprises. */
+  competences?: { nom: string; texte: string }[];
+  /** Troupe promue ÉLITE. */
+  promu?: boolean;
+  /** Ne peut pas servir à la prochaine partie. */
+  absent?: boolean;
+  /** Ajustements de caractéristiques (compétences, séquelles). */
+  adj?: { mvt?: number; tir?: number; cac?: number; arm?: number };
+}
 export interface Draft { id: string; nom: string; faction: string; budget: number; figurines: DraftFig[]; notes?: string }
 
 const LS = 'tc-registre';
@@ -214,6 +231,12 @@ function kitOut(d: Draft, fig: DraftFig, role: 'tir' | 'cac', cap: number) {
  */
 export function starterDraft(fid: string, budget = fac(fid).budget ?? 700): Draft {
   const d: Draft = { id: 'type-' + fid, nom: `Bande type · ${budget} ducats`, faction: fid, budget, figurines: [] };
+  return growDraft(d);
+}
+
+/** Complète une bande (recrues et équipement) jusqu'à son budget. Sert aussi à faire grandir la bande de l'IA en campagne. */
+export function growDraft(d: Draft): Draft {
+  const fid = d.faction, budget = d.budget;
   const units = Object.entries(unitsOf(fid)).filter(([, u]) => !(u.gloire ?? 0) && !/uniquement par/i.test(u.equip_txt ?? ''));
   const count = (id: string) => d.figurines.filter(f => f.unite === id).length;
   const room = () => d.budget - totals(d).ducats;
@@ -234,7 +257,7 @@ export function starterDraft(fid: string, budget = fac(fid).budget ?? 700): Draf
     return true;
   };
   // CHEF et minimums.
-  for (const [id, u] of units) for (let i = 0; i < (u.min ?? 0); i++) add(id, u.elite ? 70 : 30);
+  for (const [id, u] of units) while (count(id) < (u.min ?? 0)) if (!add(id, u.elite ? 70 : 30)) break;
   // Pas de CHEF imposé par un minimum : on prend l'unité CHEF.
   if (!d.figurines.some(f => unitOf(fid, f)?.mots.includes('CHEF'))) { const chef = units.find(([, u]) => u.mots.includes('CHEF')); if (chef) add(chef[0], 70); }
   // Une ou deux ÉLITES de soutien (les moins chères d'abord, sans doublon).
@@ -245,7 +268,8 @@ export function starterDraft(fid: string, budget = fac(fid).budget ?? 700): Draf
   const core = troops.find(([, u]) => u.max == null) ?? troops[0];
   const specials = troops.filter(t => t !== core && t[1].cout <= 90);
   let k = 0, guard = 0;
-  while (guard++ < 30 && room() >= (core?.[1].cout ?? 999) + 10 && d.figurines.length < 12) {
+  const cap = Math.max(12, d.figurines.length + 4);
+  while (guard++ < 30 && room() >= (core?.[1].cout ?? 999) + 10 && d.figurines.length < cap) {
     const sp = specials[k % Math.max(1, specials.length)];
     const pick = k % 3 === 1 && sp && (sp[1].max == null || count(sp[0]) < sp[1].max) && sp[1].cout + 15 <= room() ? sp : core;
     if (!pick || (pick[1].max != null && count(pick[0]) >= pick[1].max)) break;
@@ -275,15 +299,26 @@ export function toWarband(d: Draft): { band?: Warband; warnings: string[] } {
 // ------------------------------------------------------------------- UI
 const money = (c?: number, g?: number) => [c ? `${c} d.` : '', g ? `${g} ☼` : ''].filter(Boolean).join(' ') || 'gratuit';
 
+/** Intendance de campagne : achats payés avec le Coffre-fort, ventes à moitié prix. */
+export interface CampMode { coffre: number; credit: number; gloire: number; title: string; onSave: (d: Draft, left: { coffre: number; credit: number; gloire: number }) => void; onCancel: () => void }
+
 export class Builder {
   d: Draft;
+  private base?: { ducats: number; gloire: number; figs: Set<string> };
+  /** Ducats perdus en ventes (moitié du prix) et figurines renvoyées. */
+  private loss = 0;
   /** Figurine dont la fiche est ouverte (uid). */
   private sel: string | null = null;
   private showAll = false;
   private pcat = '';
-  constructor(private host: HTMLElement, init: Draft | null, private onDone: (saved?: Warband) => void) {
+  constructor(private host: HTMLElement, init: Draft | null, private onDone: (saved?: Warband) => void, private camp?: CampMode) {
     const fid = init?.faction ?? 'antioche';
     this.d = init ? structuredClone(init) : { id: uid(), nom: 'Nouvelle bande', faction: fid, budget: fac(fid).budget ?? 700, figurines: [] };
+    if (camp) {
+      this.d.figurines.forEach(f => f.equip.forEach(e => { e.owned = true; }));
+      const t = totals(this.d);
+      this.base = { ducats: t.ducats, gloire: t.gloire, figs: new Set(this.d.figurines.map(f => f.uid)) };
+    }
     this.sel = this.d.figurines[0]?.uid ?? null;
     host.addEventListener('click', e => this.click(e));
     host.addEventListener('change', e => this.change(e));
@@ -347,10 +382,21 @@ export class Builder {
     </div>`;
   }
 
+  /** Intendance : ce qu'il reste au Coffre-fort, en crédit d'armurerie et en gloire. */
+  left() {
+    const c = this.camp!, b = this.base!, t = totals(this.d);
+    const newUnits = this.d.figurines.filter(f => !b.figs.has(f.uid)).reduce((n, f) => n + (unitOf(this.d.faction, f)?.cout ?? 0), 0);
+    const gear = t.ducats - b.ducats + this.loss - newUnits;
+    const credit = gear > 0 ? Math.min(c.credit, gear) : 0;
+    return { coffre: c.coffre - newUnits - (gear >= 0 ? gear - credit : gear), credit: c.credit - credit, gloire: c.gloire - (t.gloire - b.gloire) };
+  }
+
   render() {
     // Garde la position de défilement des colonnes.
     const scroll = [...this.host.querySelectorAll<HTMLElement>('.bcols > section')].map(el => el.scrollTop);
     const d = this.d, f = fac(d.faction), t = totals(d);
+    if (this.camp) t.warnings = t.warnings.filter(w => !w.startsWith('Budget'));
+    const lf = this.camp ? this.left() : null;
     if (!d.figurines.some(x => x.uid === this.sel)) this.sel = d.figurines[0]?.uid ?? null;
     const units = Object.entries(unitsOf(d.faction));
     const count = (id: string, merc = false) => d.figurines.filter(x => x.unite === id && !!x.merc === merc).length;
@@ -374,12 +420,12 @@ export class Builder {
     };
     const si = d.figurines.findIndex(x => x.uid === this.sel);
     this.host.innerHTML = `<div class="builder">
-      <h2>Constructeur de bande</h2>
-      <div class="bhead">
+      <h2>${this.camp ? esc(this.camp.title) : 'Constructeur de bande'}</h2>
+      ${this.camp ? `<p class="small">Recrute et équipe avec le Coffre-fort. Retirer une pièce déjà possédée la revend à moitié prix (arrondi au supérieur) ; une figurine renvoyée n’est pas remboursée, son équipement est revendu.</p>` : `<div class="bhead">
         <label>Nom <input data-bname value="${esc(d.nom)}"></label>
         <label>Faction <select data-faction>${this.factionOptions()}</select></label>
         <label>Budget <input type="number" data-budget value="${d.budget}" min="100" step="50" style="width:80px"> ducats</label>
-      </div>
+      </div>`}
       <p class="small">${esc(f.alignement ?? '')}${f.differences ? ` · ${esc(f.differences)}` : ''}</p>
       ${f.regles?.length ? `<details class="small"><summary>Règles de faction (${f.regles.length})</summary>${f.regles.map(r => `<p><b>${esc(r.nom)}</b> : ${esc(r.texte)}</p>`).join('')}</details>` : ''}
       <div class="bcols">
@@ -391,10 +437,12 @@ export class Builder {
         <section class="bdetail">${si >= 0 ? this.detail(d.figurines[si], si, t.figs[si]) : '<p class="small">Choisis une figurine de ta bande pour voir sa fiche et l’équiper.</p>'}</section>
       </div>
       <footer class="bfoot">
-        <div class="tot ${t.ducats > d.budget ? 'bad' : ''}"><b>${t.ducats}</b> / ${d.budget} ducats${t.gloire ? ` · ${t.gloire} ☼ gloire` : ''}</div>
+        ${lf ? `<div class="tot ${lf.coffre < 0 || lf.gloire < 0 ? 'bad' : ''}">Coffre-fort : <b>${lf.coffre}</b> ducats${lf.credit ? ` · crédit d’armurerie ${lf.credit}` : ''} · gloire ${lf.gloire} ☼ <small>(valeur de la bande ${t.ducats})</small></div>`
+          : `<div class="tot ${t.ducats > d.budget ? 'bad' : ''}"><b>${t.ducats}</b> / ${d.budget} ducats${t.gloire ? ` · ${t.gloire} ☼ gloire` : ''}</div>`}
         ${t.warnings.length ? `<details class="warns" ${t.warnings.length <= 3 ? 'open' : ''}><summary>${t.warnings.length} point${t.warnings.length > 1 ? 's' : ''} à corriger</summary><ul>${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : '<p class="ok small">Bande valide.</p>'}
-        <div class="row"><button class="primary" data-bsave>Enregistrer la bande</button><button data-bstarter>Remplir avec une bande type</button>
-          <button data-bexport>Exporter (format Registre)</button><button class="ghost" data-bclose>Fermer</button></div>
+        ${this.camp ? `<div class="row"><button class="primary" data-bsave>Terminer l’Intendance</button><button class="ghost" data-bclose>Annuler les achats</button></div>`
+          : `<div class="row"><button class="primary" data-bsave>Enregistrer la bande</button><button data-bstarter>Remplir avec une bande type</button>
+          <button data-bexport>Exporter (format Registre)</button><button class="ghost" data-bclose>Fermer</button></div>`}
       </footer></div>`;
     this.host.querySelectorAll<HTMLElement>('.bcols > section').forEach((el, k) => { el.scrollTop = scroll[k] ?? 0; });
   }
@@ -412,11 +460,24 @@ export class Builder {
     if (el.dataset.addunit) {
       const merc = !!el.dataset.merc, id = el.dataset.addunit;
       const f = newFig(d.faction, id, merc);
-      const n = d.figurines.filter(x => x.unite === id).length; if (n) f.nom = `${f.nom} ${n + 1}`;
+      const names = new Set(d.figurines.map(x => x.nom));
+      for (let n = 2; names.has(f.nom); n++) f.nom = `${unitOf(d.faction, f)?.nom ?? f.nom} ${n}`;
       d.figurines.push(f); this.sel = f.uid;
-    } else if (el.dataset.delfig) d.figurines.splice(+el.dataset.delfig, 1);
+    } else if (el.dataset.delfig) {
+      const f = d.figurines[+el.dataset.delfig];
+      if (this.camp && this.base!.figs.has(f.uid)) {
+        if (!confirm(`Renvoyer ${f.nom} ? Son équipement est revendu à moitié prix.`)) return;
+        const i = d.figurines.indexOf(f), cost = totals(d).figs[i].cost, owned = f.equip.filter(e => e.owned && !e.inclus).reduce((n, e) => n + (e.cout ?? 0), 0);
+        this.loss += cost - Math.ceil(owned / 2);
+      }
+      d.figurines.splice(+el.dataset.delfig, 1);
+    }
     else if (el.dataset.dupe) { const f = structuredClone(d.figurines[+el.dataset.dupe]); f.uid = uid(); f.nom += ' bis'; d.figurines.splice(+el.dataset.dupe + 1, 0, f); this.sel = f.uid; }
-    else if (el.dataset.deleq) { const [i, k] = el.dataset.deleq.split(',').map(Number); d.figurines[i].equip.splice(k, 1); }
+    else if (el.dataset.deleq) {
+      const [i, k] = el.dataset.deleq.split(',').map(Number); const e = d.figurines[i].equip[k];
+      if (this.camp && e.owned) this.loss += Math.floor((e.cout ?? 0) / 2);
+      d.figurines[i].equip.splice(k, 1);
+    }
     else if (el.dataset.take) {
       const fig = d.figurines.find(x => x.uid === this.sel), a = armLine(d.faction, el.dataset.take);
       if (!fig || !a || blockers(d, fig, a).length) return;
@@ -427,7 +488,14 @@ export class Builder {
       const blob = new Blob([JSON.stringify({ format: 'registre-trench-crusade', version: 1, bandes: [d] }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${d.nom.replace(/[^\p{L}\d]+/gu, '_')}.json`; a.click();
       return;
-    } else if ('bsave' in el.dataset) {
+    } else if ('bsave' in el.dataset && this.camp) {
+      const lf = this.left();
+      if (lf.coffre < 0 || lf.gloire < 0) { alert('Pas assez dans le Coffre-fort (ou de gloire) pour ces achats.'); return; }
+      d.figurines.forEach(f => f.equip.forEach(e => { delete e.owned; }));
+      this.camp.onSave(d, lf);
+      return;
+    } else if ('bclose' in el.dataset && this.camp) { this.camp.onCancel(); return; }
+    else if ('bsave' in el.dataset) {
       const { band, warnings } = toWarband(d);
       if (!band) { alert('Enregistrement impossible : ' + warnings.join(' ')); return; }
       const t = totals(d);

@@ -9,6 +9,8 @@ interface RegFig {
   uid?: string; unite: string; merc?: boolean; nom?: string; options?: string[]; equip?: RegEquip[];
   adj?: { mvt?: number; tir?: number; cac?: number; arm?: number };
   coutPaye?: number; gloirePaye?: number; statut?: string; notes?: string;
+  /** Campagne : compétences, séquelles, promotion. */
+  competences?: { nom: string; texte: string }[]; sequelles?: string[]; promu?: boolean; xp?: number; cicatrices?: number;
 }
 interface RegBand { id?: string; nom: string; faction: string; budget?: number; figurines?: RegFig[]; notes?: string }
 export interface Registre { format: 'registre-trench-crusade'; version?: number; bandes: RegBand[] }
@@ -86,6 +88,9 @@ export function fromRegistre(reg: Registre): ImportReport {
         equipment.push(`Option : ${od.nom} — ${od.texte}`);
       }
       const abilities: Ability[] = u.capacites.map(c => ({ name: c.nom, text: c.texte, type: c.action ? 'action' : 'passif' }));
+      if (f.promu) keywords.add('ÉLITE');
+      for (const c of f.competences ?? []) abilities.push({ name: c.nom, text: `Compétence. ${c.texte}`, type: /^ACTION|ACTION,/.test(c.texte) ? 'action' : 'passif' });
+      for (const sq of f.sequelles ?? []) { abilities.push({ name: sq, text: 'Séquelle de campagne.', type: 'passif' }); if (/Endurci/.test(sq)) keywords.add('IMMUNITÉ PEUR'); }
       const ranged = parseDice(u.tir) + (f.adj?.tir ?? 0);
       const melee = parseDice(u.cac) + (f.adj?.cac ?? 0);
       const kw = [...keywords];
@@ -98,7 +103,7 @@ export function fromRegistre(reg: Registre): ImportReport {
         + (f.options ?? []).reduce((n, o) => n + (u.options?.find(x => x.id === o)?.cout ?? 0), 0);
       total += cost;
       units.push({
-        id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || kw.includes('ÉLITE'),
+        id: f.uid ?? `${f.unite}-${i}`, name: f.nom || u.nom, type: u.nom, elite: u.elite || !!f.promu || kw.includes('ÉLITE'),
         cost, costGlory: f.gloirePaye ?? u.gloire ?? 0, move: firstNum(u.mvt) + (f.adj?.mvt ?? 0), ranged, melee,
         armour: armour + (f.adj?.arm ?? 0), base: baseSize(u.socle) || 32, baseW: baseWidth(u.socle), keywords: kw.filter(k => k !== 'ÉLITE'),
         weapons, equipment, abilities, look, model: f.merc ? `merc/${f.unite}` : `${fac.parent ?? b.faction}/${f.unite}`,

@@ -14,6 +14,7 @@ import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, imp
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
 import { Builder, draftOf, deleteDraft, starterWarbands } from './builder';
+import { CampaignUI } from './campaign';
 import { attackSound, sfxPrefs, setSfxPrefs } from './sfx';
 import { viewPrefs, setViewPrefs } from '../three/viewprefs';
 import { listDecors, loadDecor, decorShape, type DecorInfo } from '../three/decorModels';
@@ -36,6 +37,7 @@ export class App {
   /** L'IA joue : on n'affiche pas les consignes destinées au joueur. */
   aiBusy = false;
   automa = { prof: null as AutomaProfile | null, actPath: [] as boolean[], profPath: [] as boolean[] };
+  campaign = new CampaignUI(this);
 
   constructor() {
     document.body.innerHTML = LAYOUT;
@@ -765,7 +767,7 @@ export class App {
       ${over ? `<p class="verdict ${vp[0] >= vp[1] ? 'good' : 'bad'}">Partie terminée.</p>` : ''}
       <h4>Moral</h4>${lines.length ? lines.map(l => `<p class="roll">${esc(l)}</p>`).join('') : '<p>Aucun test de Moral.</p>'}
       ${fled.map(s => `<p class="verdict bad">${esc(g.sides[s].warband.name)} fuit et perd la partie.</p>`).join('')}
-      <p>${over ? 'Tu peux continuer à jouer librement.' : `Tour ${turnNo + 1} : phase d’Initiative.`}</p><div class="row"><button class="primary" data-close>Continuer</button><button data-initiative>Lancer l’Initiative</button></div>`);
+      <p>${over ? (g.campaign ? 'Partie de campagne terminée : passe à la phase de Campagne (ou continue à jouer librement).' : 'Tu peux continuer à jouer librement.') : `Tour ${turnNo + 1} : phase d’Initiative.`}</p><div class="row">${over && g.campaign ? '<button class="primary" data-campphase>Phase de Campagne</button>' : ''}<button class="${over && g.campaign ? '' : 'primary'}" data-close>Continuer</button><button data-initiative>Lancer l’Initiative</button></div>`);
   }
 
   /** Constructeur de bande (dans une grande fenêtre). */
@@ -794,7 +796,8 @@ export class App {
     this.modal(`
       <h1 class="title">Trench Croisade</h1>
       <p class="small">Simulateur de table pour Trench Crusade. Tout est sauvegardé automatiquement dans ce navigateur.</p>
-      ${store.g ? `<div class="row"><button class="primary" data-close>Reprendre la partie en cours</button></div>` : ''}
+      ${store.g ? `<div class="row"><button class="primary" data-close>Reprendre la partie en cours</button>${store.g.campaign ? '<button data-campphase>Campagne : passer à la phase de Campagne</button>' : ''}</div>` : ''}
+      <div class="row"><button class="primary" data-camphub>Campagne solo</button><span class="small">Ta bande contre une bande gérée par l’IA, sur 12 parties, avec la phase de Campagne du livre.</span></div>
       <div class="menu-grid">
         <section>
           <h3>Nouvelle partie</h3>
@@ -1007,6 +1010,8 @@ export class App {
     if ((el = d('[data-export]'))) { const s = readSave(el.dataset.export!); if (s) this.exportGame(s); return; }
     if ((el = d('[data-delband]'))) { if (confirm('Supprimer cette bande de la bibliothèque ?')) { const id = el.dataset.delband!; const dr = draftOf(id); if (dr) deleteDraft(dr.id); deleteCustomWarband(id); this.showMenu(); } return; }
     if (d('[data-build]')) { this.openBuilder(null); return; }
+    if (d('[data-camphub]')) { const g0 = store.g; if (g0?.campaign) this.campaign.view(g0.campaign.id); else this.campaign.hub(); return; }
+    if (d('[data-campphase]')) { if (store.g) this.campaign.openPhaseFor(store.g); return; }
     if ((el = d('[data-editband]'))) { this.openBuilder(el.dataset.editband!); return; }
     if (d('#btnGoal')) { this.showGoal(); return; }
     if (d('#btnMenu')) { this.showMenu(); return; }

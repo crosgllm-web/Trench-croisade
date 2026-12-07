@@ -61,6 +61,8 @@ export interface GameState {
   secret?: [string | null, string | null];
   /** La partie est terminée (dernier tour du scénario joué). */
   finished?: boolean;
+  /** Partie de campagne : campagne et numéro de la partie. */
+  campaign?: { id: string; n: number };
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10);

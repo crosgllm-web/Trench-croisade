@@ -166,6 +166,28 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--serif); }
 .atk label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .atk label:has(input[type=checkbox]) { justify-content: flex-start; }
 .atk select { max-width: 320px; }
+.camp .chead { display: flex; justify-content: space-between; align-items: center; padding-right: 36px; }
+.camp .cstats { display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--cond); margin: 4px 0 8px; }
+.camp .cbands { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.camp .cband { border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; background: var(--panel2); }
+.camp .cband h3 { margin: 0 0 2px; font-size: 16px; }
+.camp table.croster { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.camp table.croster td { border-bottom: 1px solid var(--rule); padding: 4px 3px; vertical-align: top; }
+.camp table.croster td.num { text-align: right; white-space: nowrap; font-family: var(--cond); }
+.camp table.croster td.num small { display: block; color: var(--ink2, #b4a588); }
+.camp table.croster tr.off { opacity: .55; }
+.camp .comp { color: #9fc79a; } .camp .seq { color: #e0a080; }
+.camp .bad { color: #e05a4a; }
+.camp .cforce { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 3px 12px; margin: 6px 0; }
+.camp .cforce label.off { opacity: .5; }
+.camp .cstep { border-left: 3px solid var(--rule); padding: 2px 0 6px 10px; margin: 8px 0; }
+.camp .cstep.cur { border-color: #c9a14a; }
+.camp .cstep.done { border-color: #5a8a4a; }
+.camp .cstep.todo h4 { opacity: .5; }
+.camp .cstep .roll { margin: 2px 0; font-size: 13px; }
+.camp button.skill { text-align: left; max-width: 340px; }
+.camp button.die { min-width: 34px; font-weight: 700; font-size: 16px; }
+@media (max-width: 900px) { .camp .cbands { grid-template-columns: 1fr; } }
 .menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 14px; }
 .menu-grid h3 { margin: 10px 0 6px; }
 .saves { list-style: none; padding: 0; margin: 0 0 6px; }
