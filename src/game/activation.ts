@@ -65,6 +65,20 @@ export function gap(g: GameState, a: MiniState, b: MiniState, ax = a.x, az = a.z
   return baseGap(g, a, b, ax, az);
 }
 
+/**
+ * Dés bonus au jet risqué de Course, et leurs raisons :
+ * - « Aussi vifs que l’éclair » (Pilleurs navals hérétiques et variantes) : +1 DÉ ;
+ * - « Fanfare » (instrument de musique) : +1 DÉ si un ami debout qui en porte un est à 4” ou moins (le porteur compris).
+ */
+export function dashDice(g: GameState, m: MiniState): { dice: number; why: string[] } {
+  const why: string[] = [];
+  if (/pilleurs navals/i.test(g.sides[m.side].warband.faction)) why.push('Aussi vifs que l’éclair');
+  const music = g.minis.some(o => o.side === m.side && o.placed && !o.ooa && !o.down
+    && (profileOf(g, o).equipment ?? []).some(e => /^Instrument de musique/i.test(e)) && (o.uid === m.uid || gap(g, m, o) <= 4 + 1e-6));
+  if (music) why.push('Fanfare');
+  return { dice: why.length, why };
+}
+
 export const enemiesOf = (g: GameState, m: MiniState) => g.minis.filter(o => o.side !== m.side && !o.ooa && o.placed);
 /** Ennemis à 1” ou moins (au corps à corps). */
 export const engagedWith = (g: GameState, m: MiniState, x = m.x, z = m.z) => enemiesOf(g, m).filter(o => gap(g, m, o, x, z) <= 1 + 1e-6);

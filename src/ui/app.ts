@@ -9,7 +9,7 @@ import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAt
 import { TERRAIN, terrainLabel, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
-import { type Activation, MOVE_LABEL, actionState, shotCount, checkMoveEnd, moveOf, gap, hasKw } from '../game/activation';
+import { type Activation, MOVE_LABEL, actionState, shotCount, checkMoveEnd, moveOf, gap, hasKw, dashDice } from '../game/activation';
 import { putModel, deleteModel, listModelKeys, invalidateModel, syncLibrary, importLibraryFiles } from '../three/figures';
 import { unitCard, esc, type CardOptions } from './cards';
 import { AI, aiPrefs, setAiPrefs, nextSide } from './ai';
@@ -492,12 +492,13 @@ export class App {
       store.commit(gg => { gg.activation!.pending = { kind, max: mv }; });
       this.toast(kind === 'repli' ? 'Repli : l’adversaire peut d’abord attaquer avec chaque figurine au contact (Hors activation). Puis fais glisser la figurine.' : `Fais glisser la figurine : ${fmtIn(mv)} au plus.`);
     } else if (kind === 'course') {
-      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
-      await this.dice.roll([diceGroup(r, `Course de ${p.name} : jet risqué`, this.theme(m.side))]);
+      const bonus = dashDice(g, m), plus = bonus.dice ? ` (+${bonus.dice} DÉ : ${bonus.why.join(', ')})` : '';
+      const r = rollDice(2, bonus.dice); const ok = outcomeOf(r.total) !== 'echec';
+      await this.dice.roll([diceGroup(r, `Course de ${p.name} : jet risqué${plus}`, this.theme(m.side))]);
       store.commit(gg => {
         const aa = gg.activation!; aa.done.push('course');
         if (ok) aa.pending = { kind: 'course', max: mv };
-      }, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} tente une Course (jet risqué) : ${diceText(r)} → ${ok ? `réussite, ${fmtIn(mv)} de plus` : 'échec'}` });
+      }, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} tente une Course (jet risqué${plus}) : ${diceText(r)} → ${ok ? `réussite, ${fmtIn(mv)} de plus` : 'échec'}` });
       if (!ok) { this.endActivation('Course ratée (jet risqué)'); this.toast(`Échec (${r.total}) : fin d’activation.`); }
       else this.toast(`Réussite (${r.total}) : fais glisser la figurine, ${fmtIn(mv)} au plus.`);
     } else if (kind === 'charge') {
