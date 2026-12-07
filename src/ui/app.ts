@@ -5,7 +5,7 @@ import { store, newGame, profileOf, listSaves, readSave, deleteSave, currentSave
 import { EXAMPLE_WARBANDS, TEST_WARBANDS } from '../data/warbands';
 import { isRegistre, fromRegistre } from '../data/registre';
 import { SCENARIOS, AUTOMA, guessProfile, type TreeNode, type AutomaProfile } from '../data/rules';
-import { rollDice, d6, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, plainInjury, type AttackOptions, type AttackResult, type Roll } from '../game/dice';
+import { rollDice, d6, fmt, outcomeOf, outcomeLabel, injuryLabel, diceText, resolveAttack, applyInjury, plainInjury, type AttackOptions, type AttackResult, type Roll } from '../game/dice';
 import { TERRAIN, terrainLabel, generateBattlefield, pathInfo, dangerousAt, sight, placementError, crossesEnemy, passesNearEnemy, type TerrainKind, type TerrainPiece, type PathInfo } from '../game/terrain';
 import { Board, edgeDist, fmtIn } from '../three/board';
 import { Dice3D, dicePrefs, setDicePrefs, diceThemeFor, type DiceGroup, type DiceTheme } from '../three/dice3d';
@@ -297,7 +297,9 @@ export class App {
     if (fly) notes.push('VOL : ignore le terrain');
     const th = this.theme(m.side);
     if (info.climb) {
-      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
+      const nd = await this.askDice(m.side, `${name} escalade : jet risqué`, 0, []);
+      if (nd == null) return refuse('Escalade annulée.');
+      const r = rollDice(2, nd); const ok = outcomeOf(r.total) !== 'echec';
       await this.dice.roll([diceGroup(r, `${name} escalade : jet risqué`, th)]);
       if (!ok) {
         store.commit(gg => { const aa = gg.activation!; if (!aa.done.includes(kind)) aa.done.push(kind); aa.pending = undefined; },
@@ -310,7 +312,7 @@ export class App {
     }
     let hurt: AttackResult | null = null;
     if (info.dangerous) {
-      const r = rollDice(2, 0); const ok = outcomeOf(r.total) !== 'echec';
+      const r = rollDice(2, await this.askDice(m.side, `${name} traverse ${terrainLabel(info.dangerous).toLowerCase()} : jet risqué`, 0, [], false) ?? 0); const ok = outcomeOf(r.total) !== 'echec';
       await this.dice.roll([diceGroup(r, `${name} traverse ${terrainLabel(info.dangerous).toLowerCase()} : jet risqué`, th)]);
       if (ok) notes.push(`terrain dangereux franchi (${r.total})`);
       else {
@@ -452,7 +454,7 @@ export class App {
     const dz = dangerousAt(store.g!, m.x, m.z);
     if (dz && !(profileOf(g, m).keywords ?? []).some(k => /^VOL\b/.test(k))) {
       const name = profileOf(g, m).name, th = this.theme(m.side);
-      const r = rollDice(2, 0);
+      const r = rollDice(2, await this.askDice(m.side, `${name} est dans ${terrainLabel(dz).toLowerCase()} : jet risqué`, 0, [], false) ?? 0);
       await this.dice.roll([diceGroup(r, `${name} est dans ${terrainLabel(dz).toLowerCase()} : jet risqué`, th)]);
       if (outcomeOf(r.total) === 'echec') {
         const hurt = plainInjury(store.g!, m, 'terrain dangereux');
@@ -492,13 +494,16 @@ export class App {
       store.commit(gg => { gg.activation!.pending = { kind, max: mv }; });
       this.toast(kind === 'repli' ? 'Repli : l’adversaire peut d’abord attaquer avec chaque figurine au contact (Hors activation). Puis fais glisser la figurine.' : `Fais glisser la figurine : ${fmtIn(mv)} au plus.`);
     } else if (kind === 'course') {
-      const bonus = dashDice(g, m), plus = bonus.dice ? ` (+${bonus.dice} DÉ : ${bonus.why.join(', ')})` : '';
-      const r = rollDice(2, bonus.dice); const ok = outcomeOf(r.total) !== 'echec';
+      const bonus = dashDice(g, m);
+      const nd = await this.askDice(m.side, `Course de ${p.name} : jet risqué`, bonus.dice, bonus.why);
+      if (nd == null) return;
+      const plus = diceWhy(nd, bonus.dice, bonus.why);
+      const r = rollDice(2, nd); const ok = outcomeOf(r.total) !== 'echec';
       await this.dice.roll([diceGroup(r, `Course de ${p.name} : jet risqué${plus}`, this.theme(m.side))]);
       store.commit(gg => {
         const aa = gg.activation!; aa.done.push('course');
         if (ok) aa.pending = { kind: 'course', max: mv };
-      }, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} tente une Course (jet risqué${plus}) : ${diceText(r)} → ${ok ? `réussite, ${fmtIn(mv)} de plus` : 'échec'}` });
+      }, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} tente une Course, jet risqué${plus} : ${diceText(r)} → ${ok ? `réussite, ${fmtIn(mv)} de plus` : 'échec'}` });
       if (!ok) { this.endActivation('Course ratée (jet risqué)'); this.toast(`Échec (${r.total}) : fin d’activation.`); }
       else this.toast(`Réussite (${r.total}) : fais glisser la figurine, ${fmtIn(mv)} au plus.`);
     } else if (kind === 'charge') {
@@ -621,7 +626,8 @@ export class App {
         `<label><input type="checkbox" name="height" ${chk(height)}> Charge plongeante réussie (+1 DÉ)</label>
         <label><input type="checkbox" name="secondary" ${chk(secondary)}> Arme secondaire (−1 DÉ)</label>
         <label><input type="checkbox" name="justCharged" ${chk(justCharged)}> L’attaquant vient de charger (BLOCAGE)</label>`}
-        <label>Autres DÉS (capacités, etc.) <input type="number" name="extraDice" value="${ai?.extraDice ?? 0}" min="-5" max="5"></label>
+        <label>DÉS en plus ou en moins au jet de résolution (Légionnaire +1, capacités…) <input type="number" name="extraDice" value="${ai?.extraDice ?? 0}" min="-6" max="6"></label>
+        <label>DÉS en plus ou en moins au jet de blessure <input type="number" name="extraInjury" value="${ai?.extraInjury ?? 0}" min="-6" max="6"></label>
         <label>MARQUEURS SANG de la cible dépensés (+1 DÉ BLESSURE chacun, max ${tgt.blood}) <input type="number" name="spendBlood" value="${blood}" min="0" max="${tgt.blood}"></label>
         <label>BÉNÉDICTIONS de la cible dépensées (−1 DÉ BLESSURE chacune, max ${tgt.blessing}) <input type="number" name="spendBlessing" value="${bless}" min="0" max="${tgt.blessing}"></label>
         <label><input type="checkbox" name="massacre" ${tgt.blood >= (tgt.down ? 3 : 6) ? chk(!!ai?.massacre) : 'disabled'}> Jet de massacre (coûte ${tgt.down ? 3 : 6} SANG, 3d6)</label>
@@ -635,7 +641,7 @@ export class App {
         done = true;
         res({
           cover: f.has('cover'), longRange: f.has('longRange'), height: f.has('height'), secondary: f.has('secondary'),
-          justCharged: f.has('justCharged'), extraDice: +(f.get('extraDice') ?? 0),
+          justCharged: f.has('justCharged'), extraDice: +(f.get('extraDice') ?? 0), extraInjury: +(f.get('extraInjury') ?? 0),
           spendBlood: Math.min(tgt.blood, +(f.get('spendBlood') ?? 0)), spendBlessing: Math.min(tgt.blessing, +(f.get('spendBlessing') ?? 0)),
           massacre: f.has('massacre'),
         });
@@ -733,21 +739,23 @@ export class App {
     const throws: DiceGroup[] = [];
     const shaken = [g.sides[0].shaken, g.sides[1].shaken];
     const fled: number[] = [];
-    ([0, 1] as const).forEach(s => {
+    for (const s of [0, 1] as const) {
       const all = g.minis.filter(m => m.side === s);
       const lost = all.filter(m => m.ooa || m.down).length;
       const need = Math.ceil(all.length / 2);
       if (lost >= need || shaken[s]) {
         const chef = all.some(m => !m.ooa && !m.down && (profileOf(g, m).keywords ?? []).includes('CHEF'));
         const grail = g.sides[1 - s].warband.faction.toLowerCase().includes('graal');
-        const r = rollDice(2, (chef ? 1 : 0) - (grail ? 1 : 0));
+        const auto = (chef ? 1 : 0) - (grail ? 1 : 0);
+        const nd = await this.askDice(s, `Test de moral : ${g.sides[s].warband.name}`, auto, [...(chef ? ['CHEF debout +1'] : []), ...(grail ? ['contre le Graal noir −1'] : [])], false) ?? auto;
+        const r = rollDice(2, nd);
         const ok = r.total >= 7;
         throws.push(diceGroup(r, `Moral : ${g.sides[s].warband.name}`, this.theme(s)));
-        lines.push(`Moral ${g.sides[s].warband.name} (${lost}/${all.length} À terre ou HdC${chef ? ', CHEF +1 DÉ' : ''}) : ${diceText(r)} → ${ok ? (shaken[s] ? 'réussi, plus Secouée' : 'tient') : shaken[s] ? 'RATÉ : la bande fuit !' : 'raté : Secouée'}`);
+        lines.push(`Moral ${g.sides[s].warband.name} (${lost}/${all.length} À terre ou HdC${diceWhy(nd, auto, [...(chef ? ['CHEF'] : []), ...(grail ? ['Graal noir'] : [])]).replace(/^ \(/, ', ').replace(/\)$/, '')}) : ${diceText(r)} → ${ok ? (shaken[s] ? 'réussi, plus Secouée' : 'tient') : shaken[s] ? 'RATÉ : la bande fuit !' : 'raté : Secouée'}`);
         if (!ok && shaken[s]) fled.push(s);
         shaken[s] = !ok;
       }
-    });
+    }
     await this.dice.roll(throws);
     let score: string[] = [];
     this.settleMove();
@@ -888,6 +896,33 @@ export class App {
    * `docked` : petite fenêtre posée dans un coin de la table, sans fond sombre,
    * pour pouvoir tourner la caméra, mesurer, survoler pendant qu'elle est ouverte.
    */
+  /**
+   * Avant un jet de dés du joueur : il peut ajouter ou retirer des DÉS que le jeu
+   * ne compte pas (Légionnaire +1, capacités, marqueurs SANG…). Les jets de
+   * l'automa et de l'IA partent directement. Renvoie le nombre de DÉS en plus
+   * (positif) ou en moins (négatif), ou null si le joueur annule l'action.
+   */
+  askDice(side: 0 | 1, title: string, auto: number, why: string[], cancel = true): Promise<number | null> {
+    const g = store.g;
+    if (!g || g.sides[side].control === 'automa' || this.aiBusy) return Promise.resolve(auto);
+    this.modal(`<h2>${esc(title)}</h2>
+      <p class="small">${why.length ? `Déjà compté : ${esc(why.join(', '))} (${fmt(auto)} DÉ).` : 'Aucun modificateur compté par le jeu.'} Dés positifs : on garde les 2 meilleurs ; négatifs : les 2 pires.</p>
+      <form id="askd" class="atk">
+        <label>DÉS en plus ou en moins (Légionnaire, capacité, SANG…) <input type="number" name="n" value="0" min="-6" max="6"></label>
+        <div class="row"><button class="primary" type="submit">Lancer</button>${cancel ? '<button type="button" data-close>Annuler</button>' : ''}</div>
+      </form>`, !cancel);
+    const input = $<HTMLInputElement>('#askd input'); input.focus(); input.select();
+    return new Promise(res => {
+      let done = false;
+      $('#askd').addEventListener('submit', e => {
+        e.preventDefault(); done = true;
+        res(auto + (+(new FormData(e.target as HTMLFormElement).get('n') ?? 0) || 0));
+        this.closeModal();
+      });
+      void this.waitModal().then(() => { if (!done) res(cancel ? null : auto); });
+    });
+  }
+
   modal(html: string, locked = false, docked = false) {
     const m = $('#modal');
     m.innerHTML = `<div class="dialog">${docked ? '<button class="fold" data-fold title="Réduire / déplier">–</button>' : ''}${locked ? '' : '<button class="x" data-close>✕</button>'}${html}</div>`;
@@ -1111,9 +1146,13 @@ export class App {
         return;
       }
       if (d('[data-run]')) {
-        const r = rollDice(2, -(m.down ? 1 : 0)); const o = outcomeOf(r.total);
-        this.dice.roll([diceGroup(r, `${p.name} : jet de course`, this.theme(m.side))]).then(() => store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} court (jet risqué) : ${diceText(r)} → ${o === 'echec' ? 'échec, fin d’activation' : 'réussite, second déplacement de ' + p.move + '”'}` })
+        void (async () => {
+        const bonus = dashDice(g, m), auto = bonus.dice - (m.down ? 1 : 0), why = [...bonus.why, ...(m.down ? ['À terre −1'] : [])];
+        const nd = await this.askDice(m.side, `${p.name} : jet de course`, auto, why); if (nd == null) return;
+        const r = rollDice(2, nd); const o = outcomeOf(r.total);
+        await this.dice.roll([diceGroup(r, `${p.name} : jet de course`, this.theme(m.side))]).then(() => store.commit(() => {}, { t: Date.now(), turn: g.turn, kind: 'jet', text: `${p.name} court (jet risqué) : ${diceText(r)} → ${o === 'echec' ? 'échec, fin d’activation' : 'réussite, second déplacement de ' + p.move + '”'}` })
         ).then(() => this.toast(o === 'echec' ? `Échec (${r.total}) : fin d’activation.` : `Réussite (${r.total}) : +${p.move}” de course.`));
+        })();
         return;
       }
       if (d('[data-charge]')) {
@@ -1253,3 +1292,9 @@ const LAYOUT = `
 <div id="preview" class="preview" hidden></div>
 <div id="toast" hidden></div>
 <div id="modal" hidden></div>`;
+
+/** « (+2 DÉ : Aussi vifs que l’éclair, à la main +1) » pour le journal ; vide sans DÉ. */
+function diceWhy(total: number, auto: number, why: string[]): string {
+  const parts = [...why, ...(total !== auto ? [`à la main ${fmt(total - auto)}`] : [])];
+  return total || parts.length ? ` (${fmt(total)} DÉ${parts.length ? ' : ' + parts.join(', ') : ''})` : '';
+}

@@ -35,7 +35,8 @@ export interface AttackOptions {
   height: boolean;      // tireur 3” plus haut (tir) / charge plongeante (cac)
   secondary: boolean;   // arme secondaire (cac)
   justCharged: boolean; // pour BLOCAGE
-  extraDice: number;    // bonus/malus libre
+  extraDice: number;    // bonus/malus libre (jet de résolution)
+  extraInjury?: number; // bonus/malus libre (jet de blessure)
   spendBlood: number;   // marqueurs Sang de la cible dépensés sur la blessure
   spendBlessing: number;// marqueurs Bénédiction de la cible dépensés pour réduire la blessure
   massacre: boolean;
@@ -93,6 +94,7 @@ export function resolveAttack(g: GameState, att: MiniState, w: Weapon, tgt: Mini
   if (w.injuryDice) { inet += w.injuryDice; imods.push(`arme ${fmt(w.injuryDice)} DÉ BLESSURE`); }
   if (melee && tgt.down) { inet++; imods.push('cible À terre +1'); }
   if (!melee && o.longRange && has(w, 'CHEVROTINE')) { inet--; imods.push('CHEVROTINE −1'); }
+  if (o.extraInjury) { inet += o.extraInjury; imods.push(`divers ${fmt(o.extraInjury)}`); }
   if (o.spendBlood) { inet += o.spendBlood; imods.push(`${o.spendBlood} SANG dépensé(s)`); }
   if (o.spendBlessing) { inet -= o.spendBlessing; imods.push(`${o.spendBlessing} BÉNÉDICTION(S) −${o.spendBlessing}`); }
   const mortel = has(w, 'MORTEL');

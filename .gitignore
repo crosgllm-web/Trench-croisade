@@ -5,3 +5,4 @@ dist
 
 # Modèles 3D tiers (licences d’usage personnel) : non publiés
 public/modeles/
+public/modeles*.zip
